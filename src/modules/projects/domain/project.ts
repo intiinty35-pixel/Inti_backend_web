@@ -173,6 +173,7 @@ export interface ProjectFilters {
   search?: string;
   status?: ProjectStatus;
   ownerRole?: Extract<ProfileRole, "AGENT" | "USER">;
+  sort?: "recent" | "popular";
   page?: number;
   pageSize?: number;
 }

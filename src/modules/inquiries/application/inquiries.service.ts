@@ -11,7 +11,7 @@ export class InquiriesService {
   ) {}
 
   async create(input: CreateInquiryDto) {
-    const { ownerId, title } = await this.resolveOwner(input.listingType, input.listingId);
+    const { ownerId, title, slug, recipient } = await this.resolveOwner(input.listingType, input.listingId);
     const inquiry = await this.prisma.inquiry.create({
       data: {
         listingType: input.listingType,
@@ -23,6 +23,7 @@ export class InquiriesService {
         message: normalize(input.message),
       },
     });
+    await this.emailOwner(inquiry.id, recipient, title, input.listingType, slug, input);
     await this.notifications?.notify({
       userId: ownerId,
       type: "INQUIRY_RECEIVED",
@@ -62,16 +63,44 @@ export class InquiriesService {
     return inquiry;
   }
 
-  private async resolveOwner(listingType: "PROPERTY" | "PROJECT", listingId: string): Promise<{ ownerId: string | null; title: string }> {
+  /** Pone el correo en la bandeja de salida; un worker lo entrega con Brevo. Un fallo aquí no debe perder la consulta. */
+  private async emailOwner(inquiryId: string, recipient: string | null, title: string, listingType: "PROPERTY" | "PROJECT", slug: string | null, input: CreateInquiryDto) {
+    if (!recipient) return;
+    try {
+      const base = (process.env.FRONTEND_PUBLIC_URL ?? "").replace(/\/$/, "");
+      const link = base && slug ? `${base}/${listingType === "PROPERTY" ? "properties" : "projects"}/${encodeURIComponent(slug)}` : "";
+      const text = [
+        `Recibiste una nueva consulta por «${title}» en Tiyuy Bolivia.`,
+        "",
+        `Nombre: ${normalize(input.name)}`,
+        `Correo: ${normalize(input.email)}`,
+        `Teléfono: ${normalize(input.phone)}`,
+        "",
+        `Mensaje: ${normalize(input.message)}`,
+        ...(link ? ["", `Publicación: ${link}`] : []),
+        "",
+        "Responde directamente al correo de la persona interesada. También puedes ver la consulta en tu cuenta, en «Consultas».",
+      ].join("\n");
+      await this.prisma.notificationOutbox.upsert({
+        where: { eventKey: `inquiry:${inquiryId}` },
+        create: { eventKey: `inquiry:${inquiryId}`, recipient, subject: `Nueva consulta por «${title}»`.slice(0, 200), text },
+        update: {},
+      });
+    } catch {
+      // La consulta ya quedó guardada y el responsable la verá en su cuenta.
+    }
+  }
+
+  private async resolveOwner(listingType: "PROPERTY" | "PROJECT", listingId: string): Promise<{ ownerId: string | null; title: string; slug: string | null; recipient: string | null }> {
     if (listingType === "PROPERTY") {
-      const property = await this.prisma.property.findUnique({ where: { id: listingId }, select: { id: true, ownerId: true, status: true, title: true } });
+      const property = await this.prisma.property.findUnique({ where: { id: listingId }, select: { id: true, ownerId: true, status: true, title: true, slug: true, contactEmail: true, owner: { select: { email: true } } } });
       if (!property || property.status !== "PUBLISHED") throw new NotFoundException("La propiedad no está disponible.");
-      return { ownerId: property.ownerId ?? null, title: property.title ?? "tu propiedad" };
+      return { ownerId: property.ownerId ?? null, title: property.title ?? "tu propiedad", slug: property.slug ?? null, recipient: property.contactEmail || property.owner?.email || null };
     }
     if (listingType === "PROJECT") {
-      const project = await this.prisma.project.findUnique({ where: { id: listingId }, select: { id: true, ownerId: true, status: true, name: true } });
+      const project = await this.prisma.project.findUnique({ where: { id: listingId }, select: { id: true, ownerId: true, status: true, name: true, slug: true, contactEmail: true, owner: { select: { email: true } } } });
       if (!project || project.status !== "PUBLISHED") throw new NotFoundException("El proyecto no está disponible.");
-      return { ownerId: project.ownerId ?? null, title: project.name ?? "tu proyecto" };
+      return { ownerId: project.ownerId ?? null, title: project.name ?? "tu proyecto", slug: project.slug ?? null, recipient: project.contactEmail || project.owner?.email || null };
     }
     throw new BadRequestException("Tipo de publicación inválido.");
   }

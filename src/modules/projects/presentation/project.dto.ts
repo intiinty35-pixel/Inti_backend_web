@@ -145,6 +145,7 @@ export class ListProjectsQuery implements ProjectFilters {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
   @IsOptional() @IsIn(PROJECT_STATUSES) status?: ProjectStatus;
   @IsOptional() @IsIn(["AGENT", "USER"]) ownerRole?: "AGENT" | "USER";
+  @IsOptional() @IsIn(["recent", "popular"]) sort?: "recent" | "popular";
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) priceMin?: number;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) priceMax?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;

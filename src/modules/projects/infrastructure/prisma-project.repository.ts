@@ -185,7 +185,7 @@ export class PrismaProjectRepository implements ProjectRepository {
       this.prisma.project.count({ where }),
       this.prisma.project.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: filters.sort === "popular" ? [{ viewsCount: "desc" }, { createdAt: "desc" }] : { createdAt: "desc" },
         include: summaryInclude,
         skip: (page - 1) * pageSize,
         take: pageSize,
