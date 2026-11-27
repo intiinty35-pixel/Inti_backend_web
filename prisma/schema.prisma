@@ -32,6 +32,8 @@ model User {
   subscriptions Subscription[]
   meetingSchedule MeetingSchedule?
   meetings Meeting[]
+  favorites     Favorite[]
+  notifications Notification[]
 
   @@index([role, createdAt])
   @@map("users")
@@ -553,4 +555,81 @@ model NotificationOutbox {
   createdAt DateTime @default(now())
   @@index([status, nextAttemptAt])
   @@map("notification_outbox")
+}
+
+// Publicaciones (propiedades o proyectos) que una persona guarda para volver a verlas.
+model Favorite {
+  id          String   @id @default(cuid())
+  userId      String
+  listingType String
+  listingId   String
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, listingType, listingId])
+  @@index([userId, createdAt])
+  @@index([listingType, listingId])
+  @@map("favorites")
+}
+
+// Avisos dentro de la plataforma (campana): alguien guardó tu publicación, recibiste una consulta, etc.
+model Notification {
+  id         String    @id @default(cuid())
+  userId     String
+  type       String
+  title      String
+  message    String
+  actionUrl  String?
+  entityType String?
+  entityId   String?
+  isRead     Boolean   @default(false)
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, createdAt])
+  @@index([type, entityId, createdAt])
+  @@map("notifications")
+}
+
+model ComplaintBookEntry {
+  id                  String   @id @default(cuid())
+  ticketNumber        String   @unique
+  claimantFirstName   String
+  claimantLastName    String   @default("")
+  claimantEmail       String
+  claimantPhone       String
+  documentType        String   @default("OTHER")
+  documentNumber      String?
+  department          String   @default("")
+  municipality        String   @default("")
+  address             String   @default("")
+  entryType           String
+  serviceDescription  String
+  transactionNumber   String?
+  incidentDate        DateTime? @db.Date
+  detail              String
+  desiredResolution   String?
+  createdAt           DateTime @default(now())
+  attachments         ComplaintAttachment[]
+
+  @@index([createdAt])
+  @@index([claimantEmail, createdAt])
+  @@map("complaint_book_entries")
+}
+
+model ComplaintAttachment {
+  id            String            @id @default(cuid())
+  complaintId   String
+  fileKey       String            @unique
+  originalName  String
+  mimeType      String
+  size          Int
+  createdAt     DateTime          @default(now())
+  complaint     ComplaintBookEntry @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([complaintId, createdAt])
+  @@map("complaint_attachments")
 }

@@ -38,12 +38,21 @@ cp .env.example .env        # en PowerShell: Copy-Item .env.example .env
 # completa .env: base de datos, AUTH_SECRET, ADMIN_PASSWORD y Cloudinary
 pnpm db:generate
 pnpm db:deploy              # aplica las migraciones
+pnpm db:seed                # propiedades de demostración (opcional)
 pnpm start:dev
 ```
 
 La API escucha en `http://localhost:3001`. `DATABASE_URL` es la conexión de la aplicación y `DIRECT_URL` la que Prisma usa para migrar; con una base normal son la misma. Con Supabase en modo transacción (puerto 6543) añade `?pgbouncer=true&connection_limit=1` a `DATABASE_URL` y usa la conexión directa o de sesión (puerto 5432) en `DIRECT_URL`.
 
 **Cloudinary:** completa `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` y `CLOUDINARY_API_SECRET`. Si prefieres una sola variable, `CLOUDINARY_URL` debe valer exactamente `cloudinary://API_KEY:API_SECRET@CLOUD_NAME`; no repitas el nombre de la variable dentro del valor.
+
+Datos de demostración (todos repetibles, no duplican):
+
+- `pnpm db:seed`: 4 propiedades.
+- `pnpm db:seed:projects`: 6 proyectos (obra nueva, comercial, lotizaciones y un borrador).
+
+  Los dos crean por su cuenta lo que necesitan para verse en el sitio: la cuenta demo (si no existe) y una suscripción gratuita vigente por 365 días. Basta con ejecutarlos, en cualquier orden. En producción la contraseña de la cuenta que crean se genera al azar y se muestra una sola vez en la salida del comando.
+- `pnpm db:seed:users`: cuentas demo `agente@inti.local` y `usuario@inti.local` (contraseña inicial `IntiDemo2026!`, configurable con `DEMO_USERS_PASSWORD`). También sincroniza la cuenta administradora con `ADMIN_EMAIL` y `ADMIN_PASSWORD`. No se ejecuta en producción.
 
 Al bajar cambios del repositorio, ejecuta `pnpm install`, `pnpm db:generate` y `pnpm db:deploy`.
 

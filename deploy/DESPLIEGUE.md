@@ -67,7 +67,12 @@ curl -s https://intinmobiliaria.com/api/health      # {"status":"ok","service":"
 curl -sI https://intinmobiliaria.com/ | head -1      # HTTP/2 200
 ```
 
-Entra a `https://intinmobiliaria.com/iniciar-sesion` con `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
+Entra a `https://intinmobiliaria.com/iniciar-sesion` con `ADMIN_EMAIL` y `ADMIN_PASSWORD`. Para cargar datos de demostración (opcional):
+
+```bash
+docker exec inti_backend node prisma/seed-demo.cjs        # 4 propiedades
+docker exec inti_backend node prisma/seed-projects.cjs    # 6 proyectos
+```
 
 ## 6. Actualizar
 
@@ -78,8 +83,10 @@ En cada repositorio, en el servidor: `sh deploy/deploy.sh`. Si cambias el backen
 Como la base vive en este servidor, **haz respaldos**: si el servidor se pierde, se pierden los datos.
 
 ```bash
-sh ~/inti/Inti_backend_web/deploy/backup-db.sh      # guarda ~/inti/backups/inti-AAAAMMDD-HHMMSS.sql.gz (conserva 14)
+sh ~/inti/Inti_backend_web/deploy/backup-db.sh      # guarda ~/inti/backups/inti-AAAAMMDD-HHMMSS.sql.gz (conserva 30 días)
 ```
+
+Es un respaldo completo de la base. Se conservan los últimos 30 días: cada noche se borra el más antiguo (el 1 de diciembre se elimina el del 1 de noviembre) y nunca se borran los 7 más recientes. El plazo se cambia con `BACKUP_KEEP_DAYS`.
 
 Para hacerlo cada noche a las 3:00, ejecuta `crontab -e` y agrega (cambia `rodrigo` por tu usuario):
 ```
