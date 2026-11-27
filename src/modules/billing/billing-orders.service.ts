@@ -30,8 +30,8 @@ export class BillingOrdersService {
       if (plan.priceAmount.isZero()) throw new BadRequestException("Este plan es gratuito. Actívalo sin crear una orden de pago.");
       if (plan.priceCurrency !== "USD") throw new BadRequestException("El administrador debe confirmar el precio de este plan en USD.");
       if (!this.culqi.checkoutKeyForUser(userId) || input.currency !== "USD") throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
-      const incompatible = await tx.subscription.findFirst({ where: { userId, source: { notIn: ["FREE", "TRIAL"] }, status: { in: ["ACTIVE", "PENDING"] }, expiresAt: { gt: new Date() }, planId: { not: plan.id } } });
-      if (incompatible) throw new ConflictException("Tienes un plan vigente distinto. Puedes renovarlo o esperar su vencimiento para cambiarlo.");
+      const active = await tx.subscription.findFirst({ where: { userId, source: { notIn: ["FREE", "TRIAL"] }, status: { in: ["ACTIVE", "PENDING"] }, expiresAt: { gt: new Date() } }, orderBy: { expiresAt: "desc" } });
+      if (active) throw new ConflictException(`Ya tienes el plan ${active.planName} activo hasta el ${active.expiresAt.toISOString().slice(0, 10)}. Podrás contratar otro plan cuando venza.`);
       const pending = await tx.paymentOrder.findFirst({ where: { userId, OR: [{ status: "UNDER_REVIEW" }, { status: "PENDING", expiresAt: { gt: new Date() } }] } });
       if (pending) throw new ConflictException(`Ya tienes una orden pendiente: ${pending.number}. Revísala o cancélala antes de crear otra.`);
       const rate = settings.bobPerUsd ?? DEFAULT_BOB_PER_USD;
@@ -207,6 +207,12 @@ export class BillingOrdersService {
     const result = await tx.paymentOrder.update({ where: { id }, data: { status: "APPROVED", reviewedAt: new Date(), reviewedBy: actor, rejectionReason: null, gatewayChargeId: chargeId, gatewayChallengeHash: null } });
     await audit(tx, actor, id, "PAYMENT_APPROVED", user.id, { status: order.status }, { status: result.status, subscriptionId: subscription.id, subscriptionPeriod: period });
     await queueEmail(tx, `order:${id}:approved`, user.email, "Pago aprobado y suscripción confirmada", `Orden ${order.number}: ${snapshot.name}. Vigencia: ${period.startsAt.toISOString()} hasta ${period.expiresAt.toISOString()}. ${period.status === "PENDING" ? "La renovación comenzará al vencer tu período actual." : "Tu suscripción está activa; ya puedes solicitar la publicación de tus propiedades."}`);
+    // Aviso dentro de la cuenta (campana de notificaciones), además del correo.
+    await tx.notification.create({ data: {
+      userId: user.id, type: "SYSTEM", title: "Pago aprobado",
+      message: `Tu plan ${snapshot.name} está activo hasta el ${period.expiresAt.toISOString().slice(0, 10)}.`.slice(0, 500),
+      actionUrl: "/account/plan", entityType: undefined, entityId: id, expiresAt: new Date(Date.now() + 60 * 86_400_000),
+    } });
     return { ...result, subscription };
   }
 
