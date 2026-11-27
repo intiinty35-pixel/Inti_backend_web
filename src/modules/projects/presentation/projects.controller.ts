@@ -138,7 +138,8 @@ export class ProjectsController {
 
   @Post()
   @UseGuards(SessionGuard, MemberGuard)
-  create(@Body() input: ProjectDto, @Req() request: AuthenticatedRequest) {
+  async create(@Body() input: ProjectDto, @Req() request: AuthenticatedRequest) {
+    await this.subscriptions.assertCanCreateProject(request.auth.id);
     return this.createProject.execute(input, request.auth.id);
   }
 

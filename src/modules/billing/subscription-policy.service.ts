@@ -14,6 +14,18 @@ export class SubscriptionPolicyService {
     return subscription;
   }
 
+  /** Crear un proyecto exige ser agente, tener un plan vigente que incluya proyectos y no haber alcanzado su límite. */
+  async assertCanCreateProject(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    if (user?.role !== "AGENT") throw new ForbiddenException("Solo las cuentas de agente pueden publicar proyectos.");
+    const now = new Date();
+    const subscription = await this.prisma.subscription.findFirst({ where: { userId, status: "ACTIVE", startsAt: { lte: now }, expiresAt: { gt: now } }, orderBy: { expiresAt: "desc" } });
+    if (!subscription) throw new ForbiddenException("Necesitas una suscripción activa para publicar proyectos. Contrata o renueva un plan desde Plan y pagos.");
+    if (subscription.maxProjects < 1) throw new ForbiddenException("Tu plan actual no incluye proyectos. Mejora tu plan para publicarlos.");
+    const owned = await this.prisma.project.count({ where: { ownerId: userId } });
+    if (owned >= subscription.maxProjects) throw new ForbiddenException(`Alcanzaste el límite de ${subscription.maxProjects} proyecto${subscription.maxProjects === 1 ? "" : "s"} de tu plan.`);
+  }
+
   async account(userId: string) {
     const subscriptions = await this.prisma.subscription.findMany({ where: { userId }, orderBy: { startsAt: "desc" } });
     const now = new Date();
