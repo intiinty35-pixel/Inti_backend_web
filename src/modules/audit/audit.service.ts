@@ -23,6 +23,7 @@ export function classifyRequest(request: AuditRequest) {
   let action = `${category}_${verb}`;
   if (path === "/auth/login") action = "AUTH_LOGIN";
   if (path === "/auth/logout") action = "AUTH_LOGOUT";
+  if (path.startsWith("/moderation")) { category = path.includes("/projects/") ? "PROJECT" : "PROPERTY"; action = path.endsWith("/notify") ? "LISTING_OWNER_NOTIFIED" : "LISTING_MODERATED"; }
   if (path === "/auth/register") { category = "USER"; action = "USER_REGISTERED"; }
   if (path === "/properties/media") action = "PROPERTY_MEDIA_UPLOADED";
   if (path.includes("/reviews")) action = "PROPERTY_REVIEW_SAVED";

@@ -18,6 +18,7 @@ import { BillingModule } from "./modules/billing/billing.module";
 import { AuditModule } from "./modules/audit/audit.module";
 import { MeetingsModule } from "./modules/meetings/meetings.module";
 import { AssistantModule } from "./modules/assistant/assistant.module";
+import { ModerationModule } from "./modules/moderation/moderation.module";
 import { ComplaintsModule } from "./modules/complaints/complaints.module";
 
 @Module({
@@ -44,6 +45,7 @@ import { ComplaintsModule } from "./modules/complaints/complaints.module";
     PropertiesModule,
     ProjectsModule,
     AssistantModule,
+    ModerationModule,
   ],
 })
 export class AppModule {}
