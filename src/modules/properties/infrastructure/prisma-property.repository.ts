@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaService } from "../../../infrastructure/persistence/prisma.service";
 import type { CreatePropertyData, Property, PropertyRepository, PropertyStatus } from "../domain/property";
 import { compareProperties } from "../domain/property-ranking";
-import { audit } from "../../billing/billing.store";
+import { audit, queueEmail } from "../../billing/billing.store";
 import { auditContext } from "../../audit/audit-context";
 
 const propertyInclude = {
@@ -91,6 +91,9 @@ export class PrismaPropertyRepository implements PropertyRepository {
       });
       const actor = auditContext.getStore()?.request.auth?.id ?? 'SYSTEM';
       await audit(tx, actor, saved.id, 'PROPERTY_CREATED', saved.ownerId ?? undefined, undefined, saved);
+      if (saved.owner?.email) {
+        await queueEmail(tx, `property:${saved.id}:created`, saved.owner.email, "Guardamos tu propiedad como borrador", `La propiedad «${saved.title}» está guardada como borrador. Puedes editarla y solicitar su publicación desde tu cuenta.`);
+      }
       return saved;
     }, { timeout: 30000 });
 

@@ -1,7 +1,9 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../../infrastructure/persistence/prisma.service";
 import { audit, movePublications, queueEmail } from "./billing.store";
 import { DAY_MS } from "./billing.rules";
+import { continueOnFreePlan } from "./billing-trial";
 import { createTransport } from "nodemailer";
 
 @Injectable()
@@ -35,10 +37,11 @@ export class BillingMaintenanceService implements OnApplicationBootstrap, OnModu
       const [lock] = await tx.$queryRaw<Array<{ locked: boolean }>>`SELECT pg_try_advisory_xact_lock(830122) AS locked`;
       if (!lock.locked) return;
       const now = new Date();
-      const expiredOrders = await tx.paymentOrder.findMany({ where: { status: { in: ["PENDING", "REJECTED"] }, expiresAt: { lte: now } }, take: 100 });
+      const expirableOrder = { OR: [{ status: { in: ["PENDING", "REJECTED"] } }, { status: "UNDER_REVIEW", gatewayChallengeHash: { not: null } }], expiresAt: { lte: now } } satisfies Prisma.PaymentOrderWhereInput;
+      const expiredOrders = await tx.paymentOrder.findMany({ where: expirableOrder, take: 100 });
       for (const order of expiredOrders) {
         await tx.$queryRaw`SELECT id FROM users WHERE id = ${order.userId} FOR UPDATE`;
-        const result = await tx.paymentOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "REJECTED"] }, expiresAt: { lte: now } }, data: { status: "EXPIRED" } });
+        const result = await tx.paymentOrder.updateMany({ where: { id: order.id, ...expirableOrder }, data: { status: "EXPIRED", gatewayChallengeHash: null } });
         if (result.count) await audit(tx, "SYSTEM", order.id, "ORDER_EXPIRED", order.userId);
       }
       const expired = await tx.subscription.findMany({ where: { status: { in: ["ACTIVE", "PENDING"] }, expiresAt: { lte: now } }, include: { user: { select: { email: true } } }, take: 100 });
@@ -47,6 +50,7 @@ export class BillingMaintenanceService implements OnApplicationBootstrap, OnModu
         const changed = await tx.subscription.updateMany({ where: { id: item.id, status: { in: ["ACTIVE", "PENDING"] } }, data: { status: "EXPIRED" } });
         if (!changed.count) continue;
         await audit(tx, "SYSTEM", item.id, "SUBSCRIPTION_EXPIRED", item.userId);
+        if (item.status === "ACTIVE") await continueOnFreePlan(tx, item.userId, now);
         await queueEmail(tx, `subscription:${item.id}:expired`, item.user.email, "Tu suscripción venció", `El período de ${item.planName} terminó. Las propiedades y fotos se conservan; si no hay renovación vigente, las publicaciones se pausarán.`);
       }
       const starting = await tx.subscription.findMany({ where: { status: "PENDING", startsAt: { lte: now }, expiresAt: { gt: now }, user: { isActive: true, accountStatus: "ACTIVE" } }, include: { user: { select: { email: true } } }, take: 100 });
@@ -77,26 +81,52 @@ export class BillingMaintenanceService implements OnApplicationBootstrap, OnModu
   }
 
   async deliver() {
-    if (!process.env.SMTP_URL || !process.env.SMTP_FROM) return;
+    const brevoKey = process.env.BREVO_API_KEY?.trim();
+    const brevoSender = process.env.BREVO_SENDER_EMAIL?.trim();
+    const smtpUrl = process.env.SMTP_URL?.trim();
+    const smtpFrom = process.env.SMTP_FROM?.trim();
+    if (brevoKey || brevoSender ? !brevoKey || !brevoSender : !smtpUrl || !smtpFrom) return;
+
+    let transport: ReturnType<typeof createTransport> | undefined;
+    if (!brevoKey && smtpUrl && smtpFrom) {
+      const smtp = new URL(smtpUrl);
+      smtp.searchParams.set("connectionTimeout", "10000");
+      smtp.searchParams.set("greetingTimeout", "10000");
+      smtp.searchParams.set("socketTimeout", "15000");
+      if (process.env.NODE_ENV === "production") smtp.searchParams.set("requireTLS", "true");
+      transport = createTransport(smtp.toString(), { from: smtpFrom, disableFileAccess: true, disableUrlAccess: true });
+    }
     const now = new Date();
     await this.prisma.notificationOutbox.updateMany({ where: { status: "SENDING", lockedAt: { lt: new Date(now.getTime() - 5 * 60000) } }, data: { status: "PENDING", lockedAt: null } });
     const messages = await this.prisma.notificationOutbox.findMany({ where: { status: "PENDING", nextAttemptAt: { lte: now } }, take: 10, orderBy: { createdAt: "asc" } });
-    const smtp = new URL(process.env.SMTP_URL);
-    smtp.searchParams.set("connectionTimeout", "10000");
-    smtp.searchParams.set("greetingTimeout", "10000");
-    smtp.searchParams.set("socketTimeout", "15000");
-    if (process.env.NODE_ENV === "production") smtp.searchParams.set("requireTLS", "true");
-    const transport = createTransport(smtp.toString(), { from: process.env.SMTP_FROM, disableFileAccess: true, disableUrlAccess: true });
-    for (const message of messages) {
-      const claim = await this.prisma.notificationOutbox.updateMany({ where: { id: message.id, status: "PENDING" }, data: { status: "SENDING", lockedAt: new Date(), attempts: { increment: 1 } } });
-      if (!claim.count) continue;
-      try {
-        await transport.sendMail({ to: message.recipient, subject: message.subject, text: message.text, messageId: `<${message.id}@inti-notifications>` });
-        await this.prisma.notificationOutbox.update({ where: { id: message.id }, data: { status: "SENT", sentAt: new Date(), lockedAt: null, lastError: null } });
-      } catch {
-        await this.prisma.notificationOutbox.update({ where: { id: message.id }, data: { status: "PENDING", lockedAt: null, lastError: "No se pudo entregar el correo. Revisa la configuración SMTP.", nextAttemptAt: new Date(Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(message.attempts, 6))) } });
+    try {
+      for (const message of messages) {
+        const claim = await this.prisma.notificationOutbox.updateMany({ where: { id: message.id, status: "PENDING" }, data: { status: "SENDING", lockedAt: new Date(), attempts: { increment: 1 } } });
+        if (!claim.count) continue;
+        try {
+          if (brevoKey && brevoSender) {
+            const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+              method: "POST",
+              headers: { "api-key": brevoKey, "Content-Type": "application/json", Accept: "application/json" },
+              body: JSON.stringify({
+                sender: { email: brevoSender, name: process.env.BREVO_SENDER_NAME?.trim() || "Sabero Consulting" },
+                to: [{ email: message.recipient }], subject: message.subject, textContent: message.text,
+              }),
+              signal: AbortSignal.timeout(15000),
+              redirect: "error",
+            });
+            await response.body?.cancel().catch(() => {});
+            if (response.status !== 201) throw new Error("Brevo rechazó el envío.");
+          } else if (transport) {
+            await transport.sendMail({ to: message.recipient, subject: message.subject, text: message.text, messageId: `<${message.id}@inti-notifications>` });
+          }
+          await this.prisma.notificationOutbox.update({ where: { id: message.id }, data: { status: "SENT", sentAt: new Date(), lockedAt: null, lastError: null } });
+        } catch {
+          await this.prisma.notificationOutbox.update({ where: { id: message.id }, data: { status: "PENDING", lockedAt: null, lastError: "El servicio de correo no aceptó el mensaje. Revisa las credenciales y el remitente.", nextAttemptAt: new Date(Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(message.attempts, 6))) } });
+        }
       }
+    } finally {
+      transport?.close();
     }
-    transport.close();
   }
 }

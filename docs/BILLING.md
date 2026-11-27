@@ -1,16 +1,46 @@
-# Planes, pagos manuales y suscripciones
+# Planes, pagos y suscripciones
 
-Se integra con el backend NestJS, Prisma y la base PostgreSQL de Supabase existentes. No hay pasarela ni cobro automático.
+Se integra con el backend NestJS, Prisma y PostgreSQL. Los planes nuevos y editados tienen USD como moneda base. BOB sigue disponible como equivalencia y para métodos manuales compatibles. Culqi admite cargos únicos en el entorno de pruebas.
+
+La migración `20261127030000_usd_plan_prices` convierte una sola vez los precios vigentes en BOB cuando existe un tipo de cambio configurado y el importe redondeado cabe en el catálogo. Las órdenes y las suscripciones existentes conservan sus importes y beneficios contratados. Si falta una conversión válida, el administrador debe confirmar un precio en USD desde `/admin/planes` antes de aceptar órdenes nuevas para el plan.
+
+## Culqi en pruebas
+
+1. Preparar una base PostgreSQL de pruebas y aplicar las migraciones de Prisma en esa base.
+2. Configurar `CULQI_TEST_ENABLED=true`, `CULQI_PUBLIC_KEY=pk_test_…` y `CULQI_SECRET_KEY=sk_test_…` en el backend de pruebas. El backend expone únicamente la llave pública.
+3. Configurar el tipo de cambio BOB/USD en `/admin/planes`. En `/planes`, seleccionar USD, Tarjeta con Culqi y un plan de pago. La orden confirma el importe final en USD antes de abrir el checkout. Usar una tarjeta de prueba de Culqi.
+4. Para renovar, crear otra orden del mismo plan. El período nuevo comienza al vencer el anterior. El backend registra la referencia del cargo y concede acceso cuando Culqi confirma el cargo y coinciden orden, importe y moneda.
+5. Si una respuesta es incierta, la orden queda en verificación y bloquea nuevos intentos. En CulqiPanel, localizar el cargo por `metadata.order_id`. Un administrador puede introducir la referencia `chr_test_…` en el detalle de la orden de `/admin/pagos`. El servidor vuelve a verificarla con Culqi.
+
+Las órdenes Culqi usan la misma tabla de órdenes. Su método manual es nulo y el identificador del cargo es único. Los cargos de prueba se excluyen de los importes del panel. Los datos de tarjeta quedan en el checkout de Culqi.
+
+Para la conciliación automática, registrar `POST /api/billing/culqi/webhook` en CulqiPanel de pruebas con los eventos de creación y captura de cargo exitosas. El backend consulta el evento y el cargo en la API del comercio antes de cambiar la orden. Las entregas repetidas conservan una sola suscripción por orden.
+
+Para probar en un servidor con `NODE_ENV=production`, configurar también `CULQI_TEST_USER_IDS` con los IDs internos de las cuentas de prueba existentes, separados por comas. Solo esas cuentas pueden abrir el checkout y crear o pagar órdenes de Culqi de prueba. Los cargos de integración conceden el plan en la base a la que está conectado ese backend y quedan excluidos de los ingresos del panel.
+
+La habilitación de tarjetas internacionales requiere confirmación de Culqi. El checkout de pruebas integra 3DS con el mismo token y huella de dispositivo en ambos pasos. Una autenticación abandonada vence en un máximo de diez minutos. Un cargo enviado con resultado incierto permanece en verificación.
+
+Antes de habilitar la operación internacional, comprobar en un ambiente de pruebas las llaves del comercio, el reto 3DS en navegador y la recepción del webhook. Confirmar con CulqiOnline la aceptación de tarjetas internacionales, la moneda y cuenta de abono y la recurrencia en USD. Las devoluciones y la renovación automática quedan pendientes. Las claves de producción permanecen deshabilitadas en esta integración.
+
+Referencias oficiales de [Culqi Checkout](https://docs.culqi.com/es/documentacion/checkout/checkout-custom), [cargos y eventos de la API](https://apidocs.culqi.com/) y [captura inmediata](https://docs.culqi.com/es/documentacion/pagos-online/cargo-unico/captura/).
+
+Para ejecutar la prueba de integración con respuestas simuladas de Culqi, crear la base local desechable `inti_billing_test` en `127.0.0.1`, aplicar las migraciones, configurar `BILLING_TEST_DATABASE_URL` con esa conexión y ejecutar `pnpm test:e2e billing-culqi`.
+
+## Promoción y continuidad gratuita
+
+En `/admin/planes`, seleccionar un plan de pago publicado, configurar la duración inicial de 90 días y activar la promoción para registros nuevos de agentes. Cada usuario puede recibir una sola promoción. Los cupos y la duración se guardan al registrarse. La promoción no solicita tarjeta ni crea una orden. Los cambios de configuración aplican a registros posteriores.
+
+Cuando vence un período activo y no existe cobertura vigente o programada, el mantenimiento asigna a los agentes el plan gratuito publicado de menor orden en el catálogo. Los cupos gratuitos se aplican a las publicaciones y se conservan sus datos. Los períodos gratuitos se renuevan mientras el plan esté publicado y la cuenta siga habilitada.
 
 ## Configuración comercial
 
 1. Entrar como administrador en `/admin/planes`.
 2. Configurar BOB por USD y el plazo de las órdenes pendientes (1–168 horas).
-3. Editar los cuatro planes: nombre, descripción, precio en BOB o USD, cupos de propiedades y proyectos, beneficios y orden. Cada período dura 30 días. El máximo técnico actual es 12 fotos por propiedad; los planes pueden permitir entre 1 y 12.
+3. Editar los cuatro planes: nombre, descripción, precio base en USD, cupos de propiedades y proyectos, beneficios y orden. Cada período dura 30 días. El máximo técnico actual es 12 fotos por propiedad; los planes pueden permitir entre 1 y 12.
 4. Completar los datos reales de Yape, QR BCP y transferencia. Seleccionar explícitamente las monedas aceptadas y activar únicamente los métodos configurados. El QR puede subirse o configurarse con una URL HTTPS.
 5. Publicar o despublicar los planes desde sus botones administrativos. Eliminar un plan lo retira del catálogo mediante archivo lógico; se conserva el historial y puede restaurarse sin publicarlo automáticamente. Un reinicio no repone planes eliminados.
 
-Los precios definitivos configurados son:
+Los precios iniciales del catálogo antes de adoptar USD como moneda base fueron:
 
 | Plan | Precio original | Propiedades | Proyectos | Duración |
 | --- | --- | --- | --- | --- |
@@ -47,6 +77,10 @@ El Dockerfile prepara `/app/data` para el usuario del contenedor. El compose de 
 La base sigue siendo la configurada en `DATABASE_URL`. Para Supabase: conexión de aplicación por pooler de transacciones con `pgbouncer=true&connection_limit=1`; `DIRECT_URL` debe ser una conexión directa o de sesión válida para Prisma Migrate. No ejecutar herramientas que reemplacen la configuración real de Supabase por una base local. No se ha desplegado este cambio al VPS.
 
 ## Correo y mantenimiento
+
+Para enviar mediante Brevo, configura `BREVO_API_KEY`, `BREVO_SENDER_EMAIL` y, opcionalmente, `BREVO_SENDER_NAME` en el backend. Usa una clave API de Brevo y un remitente autorizado de tu dominio autenticado. El backend llama a la API transaccional por HTTPS. Si Brevo está sin configurar, puedes usar un transporte alternativo mediante `SMTP_URL` y `SMTP_FROM`. Las credenciales se configuran solo en el backend.
+
+La misma cola cubre la bienvenida al crear la cuenta (con datos de la promoción cuando corresponde), el guardado de propiedades como borrador, la aprobación de publicación, los comprobantes, los pagos aprobados o rechazados, la activación y los avisos antes del vencimiento y al vencer un plan. El inicio de sesión sigue a cargo de la aplicación.
 
 Variables nuevas:
 
@@ -118,10 +152,7 @@ pnpm exec prisma validate
 pnpm db:deploy
 pnpm build
 pnpm test -- --runInBand
-pnpm test:billing:integration
 ```
-
-El script de integración crea un esquema `inti_billing_test_<uuid>` en la misma instancia PostgreSQL, aplica allí todas las migraciones y arranca una API real en puerto efímero. Prueba autorización, importes, manipulación de órdenes, moneda incompatible, congelamiento, archivos privados y MIME, rechazos y reenvíos, doble aprobación concurrente, activación, renovación, vencimientos, cupos, suspensión y correo pendiente. Al terminar retira únicamente su esquema y archivos privados temporales. Los importes y datos ficticios utilizados por el script pertenecen exclusivamente a ese esquema descartable.
 
 En el frontend: `pnpm build` y `pnpm test`.
 

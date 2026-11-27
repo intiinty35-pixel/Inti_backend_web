@@ -1,4 +1,4 @@
-import { Body, CanActivate, Controller, Delete, ExecutionContext, Get, Header, HttpException, Injectable, Param, Patch, Post, Put, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Body, CanActivate, Controller, Delete, ExecutionContext, Get, Header, HttpCode, HttpException, Injectable, Ip, Param, Patch, Post, Put, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
 import { RateLimiter } from "../../common/rate-limiter";
@@ -7,10 +7,11 @@ import { AdminGuard } from "../auth/admin.guard";
 import { SessionGuard, type AuthenticatedRequest } from "../auth/session.guard";
 import { BillingCatalogService } from "./billing-catalog.service";
 import { BillingOrdersService } from "./billing-orders.service";
+import { CulqiPaymentProvider } from "./culqi-payment.provider";
 import { PaymentReceiptsService, ReceiptUpload } from "./payment-receipts.service";
 import { SubscriptionPolicyService } from "./subscription-policy.service";
 import { BillingAccountsService } from "./billing-accounts.service";
-import { AccountStateDto, BillingQueryDto, BillingSettingsDto, CreateOrderDto, PaymentMethodDto, PlanDto, PlanVisibilityDto, PublicationDecisionDto, PublicationDto, ReviewPaymentDto } from "./billing.dto";
+import { AccountStateDto, BillingQueryDto, BillingSettingsDto, CreateOrderDto, CulqiChargeDto, CulqiTokenDto, PaymentMethodDto, PlanDto, PlanVisibilityDto, PublicationDecisionDto, PublicationDto, ReviewPaymentDto } from "./billing.dto";
 
 @Injectable()
 export class BillingRateGuard implements CanActivate {
@@ -28,14 +29,32 @@ export class BillingCatalogController {
   @Get("catalog") catalogPublic() { return this.catalog.catalog(); }
 }
 
+@Controller("billing/culqi")
+export class CulqiWebhookController {
+  private readonly limiter = new RateLimiter(120, 60000);
+  constructor(private readonly orders: BillingOrdersService) {}
+
+  @Post("webhook")
+  @HttpCode(204)
+  async receive(@Body("id") id: unknown, @Ip() ip: string) {
+    if (!this.limiter.allow(ip)) throw new HttpException("Demasiadas solicitudes.", 429);
+    if (typeof id === "string") await this.orders.receiveCulqiEvent(id);
+  }
+}
+
 @Controller("billing")
 @UseGuards(SessionGuard, BillingRateGuard)
 export class BillingController {
-  constructor(private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly subscriptions: SubscriptionPolicyService) {}
+  constructor(private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly subscriptions: SubscriptionPolicyService, private readonly culqi: CulqiPaymentProvider) {}
+  @Get("culqi/config")
+  @Header("Cache-Control", "private, no-store")
+  culqiConfig(@Req() req: AuthenticatedRequest) { return { publicKey: this.culqi.checkoutKeyForUser(req.auth.id) ?? null }; }
   @Get("account") account(@Req() req: AuthenticatedRequest) { return this.subscriptions.account(req.auth.id); }
   @Get("orders") list(@Query() query: BillingQueryDto, @Req() req: AuthenticatedRequest) { return this.orders.list(query, req.auth.id); }
   @Get("orders/:id") detail(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.detail(id, req.auth.id); }
   @Post("orders") create(@Body() input: CreateOrderDto, @Req() req: AuthenticatedRequest) { return this.orders.create(req.auth.id, input); }
+  @Post("orders/:id/culqi-charge")
+  charge(@Param("id") id: string, @Body() input: CulqiTokenDto, @Req() req: AuthenticatedRequest) { return this.orders.chargeWithCulqi(id, req.auth.id, input.token, input.deviceId, input.authentication); }
   @Post("plans/:id/activate-free") free(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.activateFree(req.auth.id, id); }
   @Patch("orders/:id/cancel") cancel(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.cancel(id, req.auth.id); }
   @Post("orders/:id/receipts")
@@ -74,6 +93,9 @@ export class BillingAdminController {
   @Get("payment-approvals") listPaymentApprovals(@Query() query: BillingQueryDto) { return this.orders.listForApproval(query); }
   @Get("orders/:id") detail(@Param("id") id: string) { return this.orders.detail(id); }
   @Patch("payment-approvals/:id/decision") decidePayment(@Param("id") id: string, @Body() input: ReviewPaymentDto, @Req() req: AuthenticatedRequest) { return this.orders.review(id, req.auth.id, input); }
+  @Patch("orders/:id/review") review(@Param("id") id: string, @Body() input: ReviewPaymentDto, @Req() req: AuthenticatedRequest) { return this.orders.review(id, req.auth.id, input); }
+  @Post("orders/:id/culqi-reconcile")
+  reconcile(@Param("id") id: string, @Body() input: CulqiChargeDto, @Req() req: AuthenticatedRequest) { return this.orders.reconcileCulqi(id, input.chargeId, req.auth.id); }
   @Get("dashboard") dashboard(@Query() query: BillingQueryDto) { return this.orders.dashboard(query); }
   @Get("receipts/:id")
   @Header("Cache-Control", "private, no-store")

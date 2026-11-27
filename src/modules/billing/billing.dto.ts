@@ -1,13 +1,30 @@
 import { Type } from "class-transformer";
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUrl, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
 import { PaymentOrderStatus } from "@prisma/client";
+
+class CulqiAuthenticationDto {
+  @IsString() @Matches(/^\d{2}$/) eci!: string;
+  @IsString() @MaxLength(256) @Matches(/^[A-Za-z0-9+/=_-]*$/) xid!: string;
+  @IsString() @MaxLength(256) @Matches(/^[A-Za-z0-9+/=_-]+$/) cavv!: string;
+  @IsString() @Matches(/^[12]\.\d{1,2}\.\d{1,2}$/) protocolVersion!: string;
+  @IsOptional() @IsUUID() directoryServerTransactionId?: string;
+}
+
+export class CulqiTokenDto {
+  @IsString() @MaxLength(100) @Matches(/^tkn_test_[a-zA-Z0-9]+$/) token!: string;
+  @IsOptional() @IsUUID("4") deviceId?: string;
+  @IsOptional() @ValidateNested() @Type(() => CulqiAuthenticationDto) authentication?: CulqiAuthenticationDto;
+}
+
+export class CulqiChargeDto {
+  @IsString() @MaxLength(100) @Matches(/^chr_test_[a-zA-Z0-9]+$/) chargeId!: string;
+}
 
 export class PlanDto {
   @IsString() @MinLength(2) @MaxLength(80) name!: string;
   @IsString() @MaxLength(1000) description!: string;
-  @IsOptional() @IsString() @Matches(/^\d{1,9}(\.\d{1,2})?$/) priceBOB?: string;
-  @IsOptional() @IsString() @Matches(/^\d{1,9}(\.\d{1,2})?$/) priceAmount?: string;
-  @IsOptional() @IsIn(["BOB", "USD"]) priceCurrency: "BOB" | "USD" = "BOB";
+  @IsString() @Matches(/^\d{1,10}(\.\d{1,2})?$/) priceAmount!: string;
+  @IsIn(["USD"]) priceCurrency: "USD" = "USD";
   @IsOptional() @IsInt() @Min(0) @Max(10000) maxProjects = 0;
   @IsInt() @Min(1) @Max(10000) maxProperties!: number;
   @IsInt() @Min(1) @Max(12) maxPhotos!: number;
@@ -20,6 +37,9 @@ export class PlanDto {
 export class BillingSettingsDto {
   @IsString() @Matches(/^\d{1,5}(\.\d{1,6})?$/) bobPerUsd!: string;
   @IsInt() @Min(1) @Max(168) orderExpiryHours!: number;
+  @IsOptional() @IsBoolean() trialEnabled?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(365) trialDays?: number;
+  @IsOptional() @IsString() @MaxLength(100) trialPlanId?: string | null;
 }
 
 export class PaymentMethodDto {

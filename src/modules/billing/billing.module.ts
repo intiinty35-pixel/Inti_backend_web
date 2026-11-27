@@ -7,13 +7,14 @@ import { BillingMaintenanceService } from "./billing-maintenance.service";
 import { PaymentReceiptsService } from "./payment-receipts.service";
 import { SubscriptionPolicyService } from "./subscription-policy.service";
 import { ManualPaymentProviders } from "./manual-payment.provider";
-import { BillingAdminController, BillingCatalogController, BillingController, BillingRateGuard } from "./billing.controller";
+import { CulqiPaymentProvider } from "./culqi-payment.provider";
+import { BillingAdminController, BillingCatalogController, BillingController, BillingRateGuard, CulqiWebhookController } from "./billing.controller";
 
 @Global()
 @Module({
   imports: [AuthModule],
-  controllers: [BillingCatalogController, BillingController, BillingAdminController],
-  providers: [BillingCatalogService, BillingOrdersService, BillingAccountsService, BillingMaintenanceService, PaymentReceiptsService, SubscriptionPolicyService, ManualPaymentProviders, BillingRateGuard],
+  controllers: [BillingCatalogController, BillingController, BillingAdminController, CulqiWebhookController],
+  providers: [BillingCatalogService, BillingOrdersService, BillingAccountsService, BillingMaintenanceService, PaymentReceiptsService, SubscriptionPolicyService, ManualPaymentProviders, CulqiPaymentProvider, BillingRateGuard],
   exports: [SubscriptionPolicyService, BillingAccountsService],
 })
 export class BillingModule {}
