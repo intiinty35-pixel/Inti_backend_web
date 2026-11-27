@@ -2,7 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config";
 import { ListPropertiesUseCase } from "../properties/application/list-properties.use-case";
 import type { AssistantChatDto } from "./assistant.dto";
-import { buildSystemPrompt, SUPPORT_EMAIL, SUPPORT_WHATSAPP, TOOLS } from "./assistant.knowledge";
+import { buildSystemPrompt, SUPPORT_EMAIL, TOOLS } from "./assistant.knowledge";
 import { buildDraft, resolveNavigation, searchProperties, type AssistantAction } from "./assistant.tools";
 
 interface ToolCall { id: string; function: { name: string; arguments: string } }
@@ -37,7 +37,7 @@ export class AssistantService {
 
   async chat(input: AssistantChatDto): Promise<AssistantReply> {
     const apiKey = (this.config.get<string>("DEEPSEEK_API_KEY") ?? "").trim();
-    if (!apiKey) throw new ServiceUnavailableException(`El asistente no está disponible por ahora. Escríbenos a ${SUPPORT_EMAIL} o al WhatsApp ${SUPPORT_WHATSAPP}.`);
+    if (!apiKey) throw new ServiceUnavailableException(`El asistente no está disponible por ahora. Escríbenos a ${SUPPORT_EMAIL}.`);
 
     // Solo los últimos mensajes, recortados; y únicamente el borrador más reciente viaja completo.
     const recent = input.messages.slice(-MAX_HISTORY_MESSAGES);
