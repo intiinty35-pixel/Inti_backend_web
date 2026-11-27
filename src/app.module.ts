@@ -15,6 +15,7 @@ import { PropertiesModule } from "./modules/properties/properties.module";
 import { ProjectsModule } from "./modules/projects/projects.module";
 import { UsersModule } from "./modules/users/users.module";
 import { BillingModule } from "./modules/billing/billing.module";
+import { MeetingsModule } from "./modules/meetings/meetings.module";
 import { AuditModule } from "./modules/audit/audit.module";
 import { ComplaintsModule } from "./modules/complaints/complaints.module";
 
@@ -37,6 +38,7 @@ import { ComplaintsModule } from "./modules/complaints/complaints.module";
     UsersModule,
     BillingModule,
     AuditModule,
+    MeetingsModule,
     ComplaintsModule,
     PropertiesModule,
     ProjectsModule,

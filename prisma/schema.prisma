@@ -27,6 +27,8 @@ model User {
   propertyReviews PropertyReview[]
   paymentOrders PaymentOrder[]
   subscriptions Subscription[]
+  meetingSchedule MeetingSchedule?
+  meetings Meeting[]
   favorites     Favorite[]
   notifications Notification[]
   passwordChangedAt DateTime?
@@ -74,6 +76,7 @@ model Property {
   isFeatured      Boolean @default(false)
   subscriptionId String?
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  meetings Meeting[]
 
   @@index([createdAt])
   @@index([ownerId, createdAt])
@@ -580,4 +583,51 @@ model ComplaintAttachment {
 
   @@index([complaintId, createdAt])
   @@map("complaint_attachments")
+}
+
+enum MeetingStatus {
+  PENDING
+  CONFIRMED
+  RESCHEDULING
+  REJECTED
+  CANCELLED
+  COMPLETED
+}
+
+enum MeetingMode {
+  VIRTUAL
+  VISIT
+  PHONE
+}
+
+model MeetingSchedule {
+  ownerId String @id
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  duration Int @default(30)
+  windows Json
+  blockedDates String[] @default([])
+  @@map("meeting_schedules")
+}
+
+model Meeting {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  propertyId String?
+  property Property? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  propertyTitle String
+  mode MeetingMode
+  status MeetingStatus @default(PENDING)
+  startsAt DateTime
+  endsAt DateTime
+  name String
+  email String
+  phone String
+  message String?
+  proposalHash String? @unique
+  reminderAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([ownerId, startsAt])
+  @@index([status, startsAt])
+  @@map("meetings")
 }
