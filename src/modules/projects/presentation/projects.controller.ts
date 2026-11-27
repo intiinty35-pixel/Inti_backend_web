@@ -71,7 +71,7 @@ export class ProjectsController {
   @Get()
   async list(@Query() filters: ListProjectsQuery) {
     const page = await this.listProjects.execute(filters);
-    return { ...page, items: page.items.map(({ ownerId: _ownerId, ownerName: _ownerName, ownerEmail: _ownerEmail, ownerRole: _ownerRole, ...item }) => item) };
+    return { ...page, items: page.items.map(({ ownerId: _ownerId, ownerName: _ownerName, ownerEmail: _ownerEmail, ownerRole: _ownerRole, contactEmail: _contactEmail, ...item }) => item) };
   }
 
   @Get("admin/all")
@@ -130,7 +130,7 @@ export class ProjectsController {
     const viewer = await this.viewer(request);
     const project = await this.getProject.bySlug(slug, viewer.isAdmin, viewer.userId);
     if (!viewer.isAdmin && project.ownerId !== viewer.userId) {
-      const { ownerId: _ownerId, ownerName: _ownerName, ownerEmail: _ownerEmail, ownerRole: _ownerRole, ...publicProject } = project;
+      const { ownerId: _ownerId, ownerName: _ownerName, ownerEmail: _ownerEmail, ownerRole: _ownerRole, contactEmail: _contactEmail, ...publicProject } = project;
       return publicProject;
     }
     return project;
