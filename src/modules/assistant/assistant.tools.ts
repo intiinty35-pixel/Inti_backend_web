@@ -42,7 +42,7 @@ export interface PublicationDraft {
   parkingSpaces?: number;
 }
 
-const OPERATIONS = ["SALE", "RENT", "TEMPORARY_RENT", "TRANSFER"];
+const OPERATIONS = ["SALE", "RENT", "TEMPORARY_RENT", "TRANSFER", "ANTICRETICO"];
 const PROPERTY_TYPES = ["APARTMENT", "HOUSE", "LAND", "OFFICE", "COMMERCIAL", "ROOM", "WAREHOUSE", "PARKING"];
 
 const fold = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -53,7 +53,7 @@ const inCurrency = (price: number, from: string, to: string) => (from === to ? p
 
 export function searchProperties(properties: Property[], args: Record<string, unknown>): { total: number; items: ListingCard[] } {
   const location = fold(str(args.location, 80));
-  const operation = args.operation === "SALE" || args.operation === "RENT" ? args.operation : undefined;
+  const operation = args.operation === "SALE" || args.operation === "RENT" || args.operation === "ANTICRETICO" ? args.operation : undefined;
   const type = PROPERTY_TYPES.includes(args.propertyType as string) ? (args.propertyType as string) : undefined;
   const currency = args.currency === "USD" ? "USD" : "BOB";
   const min = num(args.minPrice);
@@ -65,6 +65,7 @@ export function searchProperties(properties: Property[], args: Record<string, un
     if (property.status !== "PUBLISHED") return false;
     if (operation === "SALE" && property.operationType !== "SALE") return false;
     if (operation === "RENT" && !["RENT", "TEMPORARY_RENT"].includes(property.operationType)) return false;
+    if (operation === "ANTICRETICO" && property.operationType !== "ANTICRETICO") return false;
     if (type && property.propertyType !== type) return false;
     if (location) {
       const haystack = fold([property.location.district, property.location.province, property.location.department, property.location.sector, property.location.address].filter(Boolean).join(" "));

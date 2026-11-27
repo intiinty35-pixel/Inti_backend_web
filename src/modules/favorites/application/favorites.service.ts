@@ -137,4 +137,4 @@ export class FavoritesService {
   }
 }
 
-const OPERATION_LABELS: Record<string, string> = { SALE: "Venta", RENT: "Alquiler", TEMPORARY_RENT: "Alquiler temporal", TRANSFER: "Traspaso" };
+const OPERATION_LABELS: Record<string, string> = { SALE: "Venta", RENT: "Alquiler", TEMPORARY_RENT: "Alquiler temporal", TRANSFER: "Traspaso", ANTICRETICO: "Anticrético" };

@@ -21,7 +21,7 @@ import {
 import { PROFILE_ROLES } from "../../../shared/profile-role";
 import type { ConservationStatus, CreatePropertyData } from "../domain/property";
 
-const OPERATION_TYPES = ["SALE", "RENT", "TEMPORARY_RENT", "TRANSFER"];
+const OPERATION_TYPES = ["SALE", "RENT", "TEMPORARY_RENT", "TRANSFER", "ANTICRETICO"];
 const PROPERTY_TYPES = ["APARTMENT", "HOUSE", "LAND", "OFFICE", "COMMERCIAL", "ROOM", "WAREHOUSE", "PARKING"];
 const CURRENCIES = ["BOB", "USD"];
 const CONSERVATION_STATUSES = ["NEW", "EXCELLENT", "GOOD", "REMODELED", "TO_REMODEL", "UNDER_CONSTRUCTION"];

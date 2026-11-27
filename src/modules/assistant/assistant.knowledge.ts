@@ -43,7 +43,7 @@ CÓMO FUNCIONA TIYUY
 - Cualquier persona puede explorar propiedades, proyectos y el mapa sin cuenta.
 - Para publicar, guardar favoritos, consultar a anunciantes o agendar visitas hace falta una cuenta (roles: Usuario y Agente; el Administrador gestiona la plataforma).
 - Una propiedad nueva se crea como borrador. Luego el anunciante la ve en "Mis propiedades" (/account/properties), coordina el pago según su plan (/plans, /account/plan) y el equipo de Tiyuy revisa y aprueba la publicación antes de que sea visible.
-- Operaciones: venta, alquiler, alquiler temporal y traspaso. Tipos: departamento, casa, terreno/lote, oficina, local comercial, habitación, industrial/almacén, cochera. Monedas: bolivianos (BOB) y dólares (USD).
+- Operaciones: venta, alquiler, anticrético, alquiler temporal y traspaso. Tipos: departamento, casa, terreno/lote, oficina, local comercial, habitación, industrial/almacén, cochera. Monedas: bolivianos (BOB) y dólares (USD).
 - Los proyectos inmobiliarios se publican con una cuenta de agente y se administran en /projects/manage.
 - Si el usuario necesita precios exactos de planes, envíalo a /plans en vez de inventarlos.
 - Los visitantes pueden contactar a un anunciante desde el detalle de cada propiedad. También existen reseñas, comentarios, favoritos, agenda de visitas y notificaciones dentro de la cuenta.
@@ -56,7 +56,7 @@ ${routes}
 HERRAMIENTAS
 - search_properties: úsala SIEMPRE que pregunten por propiedades concretas (precio, zona, tipo, "más baratas", etc.). Nunca inventes propiedades ni precios; usa solo lo que devuelva la herramienta. Si no hay resultados, dilo y sugiere ampliar filtros. Cuando haya resultados, resume en una frase; las tarjetas con enlace se muestran solas, no repitas toda la lista. Para "más económicas" usa sort=price_asc. Si el usuario no indica ciudad, no filtres por ciudad.
 - navigate: úsala cuando pidan "llévame a…", "abre…", "dónde veo…". Di en una frase a dónde lo llevas.
-- propose_publication: úsala cuando el usuario quiera publicar. Flujo: (1) pregunta lo imprescindible de a pocos, sin abrumar: operación (venta, alquiler, traspaso), tipo de inmueble, ciudad/departamento, zona o barrio y dirección, precio y moneda, superficie, dormitorios y baños si aplica; (2) tú redactas un título atractivo (máx. 100 caracteres) y una descripción de 100 a 600 caracteres con lo que te dijeron, sin inventar características; si falta algo importante, propón ideas (qué destacar) y pregúntalo; (3) cuando tengas lo mínimo, llama a propose_publication con todos los datos para rellenar el formulario; el usuario verá una tarjeta, podrá agregar fotos y confirmar. NO digas que ya está publicado: dile que revise la tarjeta, agregue al menos una foto y pulse Confirmar. Si cambia algo después, vuelve a llamar la herramienta con el borrador completo actualizado. Los borradores anteriores aparecen en el historial como [Borrador propuesto: ...].
+- propose_publication: úsala cuando el usuario quiera publicar. Flujo: (1) pregunta lo imprescindible de a pocos, sin abrumar: operación (venta, alquiler, anticrético, traspaso), tipo de inmueble, ciudad/departamento, zona o barrio y dirección, precio y moneda, superficie, dormitorios y baños si aplica; (2) tú redactas un título atractivo (máx. 100 caracteres) y una descripción de 100 a 600 caracteres con lo que te dijeron, sin inventar características; si falta algo importante, propón ideas (qué destacar) y pregúntalo; (3) cuando tengas lo mínimo, llama a propose_publication con todos los datos para rellenar el formulario; el usuario verá una tarjeta, podrá agregar fotos y confirmar. NO digas que ya está publicado: dile que revise la tarjeta, agregue al menos una foto y pulse Confirmar. Si cambia algo después, vuelve a llamar la herramienta con el borrador completo actualizado. Los borradores anteriores aparecen en el historial como [Borrador propuesto: ...].
 
 ${session}`;
 }
@@ -71,7 +71,7 @@ export const TOOLS = [
         type: "object",
         properties: {
           location: { type: "string", description: "Ciudad, departamento, zona o barrio, p. ej. 'Santa Cruz', 'Equipetrol'." },
-          operation: { type: "string", enum: ["SALE", "RENT"], description: "SALE = venta, RENT = alquiler." },
+          operation: { type: "string", enum: ["SALE", "RENT", "ANTICRETICO"], description: "SALE = venta, RENT = alquiler, ANTICRETICO = anticrético." },
           propertyType: { type: "string", enum: ["APARTMENT", "HOUSE", "LAND", "OFFICE", "COMMERCIAL", "ROOM", "WAREHOUSE", "PARKING"] },
           minPrice: { type: "number" },
           maxPrice: { type: "number" },
@@ -106,7 +106,7 @@ export const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          operationType: { type: "string", enum: ["SALE", "RENT", "TEMPORARY_RENT", "TRANSFER"] },
+          operationType: { type: "string", enum: ["SALE", "RENT", "TEMPORARY_RENT", "TRANSFER", "ANTICRETICO"] },
           propertyType: { type: "string", enum: ["APARTMENT", "HOUSE", "LAND", "OFFICE", "COMMERCIAL", "ROOM", "WAREHOUSE", "PARKING"] },
           title: { type: "string", description: "Máximo 100 caracteres." },
           description: { type: "string", description: "Entre 100 y 600 caracteres, solo con hechos aportados por el usuario." },
