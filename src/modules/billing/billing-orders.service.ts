@@ -3,7 +3,7 @@ import { PaymentOrderStatus, Prisma, type PaymentOrder, type User } from "@prism
 import { createHash, randomUUID } from "node:crypto";
 import { PrismaService } from "../../infrastructure/persistence/prisma.service";
 import { BillingQueryDto, CreateOrderDto, ReviewPaymentDto } from "./billing.dto";
-import { paymentAmounts, planPrices, PlanSnapshot, subscriptionPeriod } from "./billing.rules";
+import { DEFAULT_BOB_PER_USD, paymentAmounts, planPrices, PlanSnapshot, subscriptionPeriod } from "./billing.rules";
 import { audit, json, lockBillingUser, movePublications, queueEmail } from "./billing.store";
 import { ManualPaymentProviders } from "./manual-payment.provider";
 import { CulqiPaymentProvider } from "./culqi-payment.provider";
@@ -23,29 +23,28 @@ export class BillingOrdersService {
     return this.prisma.$transaction(async (tx) => {
       const user = await lockBillingUser(tx, userId);
       const plan = await tx.commercialPlan.findFirst({ where: { id: input.planId, isActive: true, archivedAt: null } });
-      const isCulqi = input.methodId === "culqi-test";
-      const method = isCulqi ? null : await tx.manualPaymentMethod.findUnique({ where: { id: input.methodId } });
+      const isCulqi = !input.methodId || input.methodId === "culqi" || input.methodId === "culqi-test";
+      if (!isCulqi) throw new BadRequestException("Solo se aceptan pagos con tarjeta.");
       const settings = await tx.billingSettings.findUniqueOrThrow({ where: { id: "billing" } });
-      if (!plan?.priceAmount || (!method && !isCulqi)) throw new BadRequestException("Selecciona un plan y método de pago activos.");
+      if (!plan?.priceAmount) throw new BadRequestException("Selecciona un plan activo.");
       if (plan.priceAmount.isZero()) throw new BadRequestException("Este plan es gratuito. Actívalo sin crear una orden de pago.");
       if (plan.priceCurrency !== "USD") throw new BadRequestException("El administrador debe confirmar el precio de este plan en USD.");
-      if (!settings.bobPerUsd) throw new BadRequestException("El administrador debe configurar el tipo de cambio.");
-      if (method) this.providers.validate(method, input.currency);
-      else if (!isCulqi || !this.culqi.checkoutKeyForUser(userId) || input.currency !== "USD") throw new BadRequestException("Culqi de pruebas no está habilitado para esta cuenta o moneda.");
+      if (!this.culqi.checkoutKeyForUser(userId) || input.currency !== "USD") throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
       const incompatible = await tx.subscription.findFirst({ where: { userId, source: { notIn: ["FREE", "TRIAL"] }, status: { in: ["ACTIVE", "PENDING"] }, expiresAt: { gt: new Date() }, planId: { not: plan.id } } });
       if (incompatible) throw new ConflictException("Tienes un plan vigente distinto. Puedes renovarlo o esperar su vencimiento para cambiarlo.");
       const pending = await tx.paymentOrder.findFirst({ where: { userId, OR: [{ status: "UNDER_REVIEW" }, { status: "PENDING", expiresAt: { gt: new Date() } }] } });
       if (pending) throw new ConflictException(`Ya tienes una orden pendiente: ${pending.number}. Revísala o cancélala antes de crear otra.`);
-      const prices = planPrices(plan.priceAmount, plan.priceCurrency, settings.bobPerUsd);
-      const amounts = paymentAmounts(prices.priceBOB!, settings.bobPerUsd, input.currency);
+      const rate = settings.bobPerUsd ?? DEFAULT_BOB_PER_USD;
+      const prices = planPrices(plan.priceAmount, plan.priceCurrency, rate);
+      const amounts = paymentAmounts(prices.priceBOB!, rate, input.currency);
       if (plan.priceCurrency === "USD") { amounts.amountUSD = plan.priceAmount; amounts.amount = input.currency === "USD" ? plan.priceAmount : amounts.amountBOB; }
       if (isCulqi && (amounts.amount.lt(1) || amounts.amount.gt(99999))) throw new BadRequestException("El importe del plan está fuera del rango de cobro admitido por Culqi.");
       const snapshot: PlanSnapshot = { id: plan.id, name: plan.name, description: plan.description, priceBOB: prices.priceBOB!.toFixed(2), priceAmount: plan.priceAmount.toFixed(2), priceCurrency: plan.priceCurrency, durationDays: 30, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, benefits: plan.benefits };
       const order = await tx.paymentOrder.create({ data: {
         number: `INTI-${randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()}`,
-        userId, planId: plan.id, methodId: method?.id ?? null, currency: input.currency,
+        userId, planId: plan.id, methodId: null, currency: input.currency,
         ...amounts,
-        planSnapshot: json(snapshot), methodSnapshot: json(method ?? { name: "Tarjeta con Culqi (pruebas)", type: "CULQI_TEST" }),
+        planSnapshot: json(snapshot), methodSnapshot: json({ name: "Tarjeta (Culqi)", type: "CULQI_TEST" }),
         expiresAt: new Date(Date.now() + settings.orderExpiryHours * 3600000),
       } });
       await audit(tx, userId, order.id, "ORDER_CREATED", userId, undefined, order);
@@ -115,7 +114,7 @@ export class BillingOrdersService {
   }
 
   async chargeWithCulqi(id: string, userId: string, token: string, deviceId?: string, authentication?: GatewayAuthentication) {
-    if (!this.culqi.checkoutKeyForUser(userId)) throw new BadRequestException("Culqi de pruebas no disponible para esta cuenta.");
+    if (!this.culqi.checkoutKeyForUser(userId)) throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
     const challengeHash = createHash("sha256").update(JSON.stringify([token, deviceId])).digest("hex");
     const claim = await this.prisma.$transaction(async (tx) => {
       const user = await lockBillingUser(tx, userId);

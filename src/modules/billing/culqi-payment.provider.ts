@@ -20,20 +20,22 @@ interface CulqiEvent {
 
 @Injectable()
 export class CulqiPaymentProvider implements PaymentProvider {
-  checkoutKeyForUser(userId: string) {
-    if (process.env.NODE_ENV === "production" && !process.env.CULQI_TEST_USER_IDS?.split(",").some(id => id.trim() === userId)) return undefined;
+  /** El pago con tarjeta está disponible para todos los usuarios cuando las llaves de Culqi están completas. */
+  checkoutKeyForUser(_userId: string) {
     return this.checkoutKey;
   }
 
+  /** Llave pública de Culqi. Las llaves de pruebas (pk_test_/sk_test_) o de producción (pk_live_/sk_live_) deben ser del mismo modo. */
   get checkoutKey() {
-    const key = process.env.CULQI_PUBLIC_KEY?.trim();
-    return process.env.CULQI_TEST_ENABLED === "true" &&
-      process.env.CULQI_SECRET_KEY?.trim().startsWith("sk_test_") &&
-      key?.startsWith("pk_test_") ? key : undefined;
+    const publicKey = process.env.CULQI_PUBLIC_KEY?.trim();
+    const secretKey = process.env.CULQI_SECRET_KEY?.trim();
+    if (!publicKey || !secretKey) return undefined;
+    const mode = publicKey.startsWith("pk_live_") ? "live" : publicKey.startsWith("pk_test_") ? "test" : undefined;
+    return mode && secretKey.startsWith(`sk_${mode}_`) ? publicKey : undefined;
   }
 
   async charge(input: GatewayChargeRequest): Promise<GatewayChargeResult> {
-    if (!this.checkoutKey) throw new ServiceUnavailableException("Culqi de pruebas no está configurado.");
+    if (!this.checkoutKey) throw new ServiceUnavailableException("El pago con tarjeta no está configurado.");
     try {
       const response = await fetch("https://api.culqi.com/v2/charges", {
         method: "POST",
@@ -69,7 +71,7 @@ export class CulqiPaymentProvider implements PaymentProvider {
   }
 
   async verify(chargeId: string, order: Pick<GatewayChargeRequest, "orderId" | "amount" | "currency">) {
-    if (!this.checkoutKey || !/^chr_test_[a-zA-Z0-9]+$/.test(chargeId)) return false;
+    if (!this.checkoutKey || !/^chr_(?:test|live)_[a-zA-Z0-9]+$/.test(chargeId)) return false;
     try {
       const response = await fetch(`https://api.culqi.com/v2/charges/${chargeId}`, {
         headers: { Authorization: `Bearer ${process.env.CULQI_SECRET_KEY?.trim()}` },
@@ -83,7 +85,7 @@ export class CulqiPaymentProvider implements PaymentProvider {
   }
 
   async approvedEvent(eventId: string) {
-    if (!this.checkoutKey || !/^evt_test_[a-zA-Z0-9]{1,80}$/.test(eventId)) return null;
+    if (!this.checkoutKey || !/^evt_(?:test|live)_[a-zA-Z0-9]{1,80}$/.test(eventId)) return null;
     const response = await fetch(`https://api.culqi.com/v2/events/${eventId}`, {
       headers: { Authorization: `Bearer ${process.env.CULQI_SECRET_KEY?.trim()}` },
       signal: AbortSignal.timeout(15000),
@@ -100,7 +102,7 @@ export class CulqiPaymentProvider implements PaymentProvider {
   }
 
   private matches(charge: CulqiCharge, chargeId: string, expected: Pick<GatewayChargeRequest, "orderId" | "amount" | "currency">) {
-    return charge.object === "charge" && /^chr_test_[a-zA-Z0-9]+$/.test(chargeId) && charge.id === chargeId &&
+    return charge.object === "charge" && /^chr_(?:test|live)_[a-zA-Z0-9]+$/.test(chargeId) && charge.id === chargeId &&
       charge.amount === expected.amount && charge.currency_code === expected.currency && charge.amount_refunded === 0 &&
       charge.capture === true && charge.metadata?.order_id === expected.orderId;
   }

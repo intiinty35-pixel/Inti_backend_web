@@ -19,6 +19,9 @@ export interface PlanSnapshot {
   maxProjects?: number; priceAmount?: string; priceCurrency?: string;
 }
 
+/** Referencia aproximada para mostrar precios en bolivianos; todos los cobros son en USD. El administrador puede cambiarla. */
+export const DEFAULT_BOB_PER_USD = new Prisma.Decimal("6.96");
+
 export function planPrices(amount: Prisma.Decimal | null, currency: string, rate: Prisma.Decimal | null) {
   if (!amount) return { priceBOB: null, priceUSD: null };
   if (amount.isZero()) return { priceBOB: new Prisma.Decimal(0), priceUSD: new Prisma.Decimal(0) };

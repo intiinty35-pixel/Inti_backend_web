@@ -17,7 +17,7 @@ export class CulqiTokenDto {
 }
 
 export class CulqiChargeDto {
-  @IsString() @MaxLength(100) @Matches(/^chr_test_[a-zA-Z0-9]+$/) chargeId!: string;
+  @IsString() @MaxLength(100) @Matches(/^chr_(?:test|live)_[a-zA-Z0-9]+$/) chargeId!: string;
 }
 
 export class PlanDto {
@@ -57,7 +57,7 @@ export class PaymentMethodDto {
 
 export class CreateOrderDto {
   @IsString() @MinLength(1) @MaxLength(100) planId!: string;
-  @IsString() @MinLength(1) @MaxLength(100) methodId!: string;
+  @IsOptional() @IsString() @MaxLength(100) methodId?: string;
   @IsIn(["BOB", "USD"]) currency!: "BOB" | "USD";
 }
 

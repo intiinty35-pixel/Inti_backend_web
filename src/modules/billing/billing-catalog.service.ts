@@ -5,7 +5,7 @@ import { BillingSettingsDto, PaymentMethodDto, PlanDto } from "./billing.dto";
 import { audit } from "./billing.store";
 import { ManualPaymentProviders } from "./manual-payment.provider";
 import { ImageStorage, IMAGE_FOLDERS } from "../../shared/image-storage";
-import { planPrices } from "./billing.rules";
+import { DEFAULT_BOB_PER_USD, planPrices } from "./billing.rules";
 
 @Injectable()
 export class BillingCatalogService implements OnModuleInit {
@@ -24,9 +24,10 @@ export class BillingCatalogService implements OnModuleInit {
     const settings = await this.prisma.billingSettings.findUniqueOrThrow({ where: { id: "billing" } });
     const plans = await this.prisma.commercialPlan.findMany({ where: admin ? {} : { isActive: true, archivedAt: null }, orderBy: [{ displayOrder: "asc" }, { slot: "asc" }] });
     const methods = await this.prisma.manualPaymentMethod.findMany({ where: admin ? {} : { isActive: true }, orderBy: { createdAt: "asc" } });
+    const rate = settings.bobPerUsd ?? DEFAULT_BOB_PER_USD;
     return {
-      settings,
-      plans: plans.map((plan) => ({ ...plan, ...planPrices(plan.priceAmount ?? plan.priceBOB, plan.priceCurrency, settings.bobPerUsd) })),
+      settings: { ...settings, bobPerUsd: rate },
+      plans: plans.map((plan) => ({ ...plan, ...planPrices(plan.priceAmount ?? plan.priceBOB, plan.priceCurrency, rate) })),
       methods,
     };
   }
