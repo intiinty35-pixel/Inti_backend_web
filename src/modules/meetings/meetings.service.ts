@@ -3,7 +3,7 @@ import { MeetingStatus, type Meeting, type Prisma } from "@prisma/client";
 import { createHash, randomBytes } from "node:crypto";
 import { PrismaService } from "../../infrastructure/persistence/prisma.service";
 import { queueEmail } from "../billing/billing.store";
-import { availableSlots, clockMinutes, DAY, dayStart, meetingDay, meetingTimeLabel, MINUTE } from "./meeting-slots";
+import { availableSlots, clockMinutes, DAY, DEFAULT_SCHEDULE, dayStart, meetingDay, meetingTimeLabel, MINUTE } from "./meeting-slots";
 import type { MeetingActionDto, MeetingRequestDto, MeetingResponseDto, MeetingScheduleDto, MeetingWindowDto } from "./meetings.dto";
 
 const RESERVING: MeetingStatus[] = ["PENDING", "CONFIRMED", "RESCHEDULING"];
@@ -45,7 +45,7 @@ export class MeetingsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   async schedule(ownerId: string) {
     const row = await this.prisma.meetingSchedule.findUnique({ where: { ownerId } });
-    return row ?? { duration: 30, windows: [], blockedDates: [] };
+    return row ?? DEFAULT_SCHEDULE;
   }
 
   async saveSchedule(ownerId: string, input: MeetingScheduleDto) {
@@ -62,8 +62,7 @@ export class MeetingsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   private async slots(db: Prisma.TransactionClient, ownerId: string, date: string, exclude?: string) {
-    const schedule = await db.meetingSchedule.findUnique({ where: { ownerId } });
-    if (!schedule) return [];
+    const schedule = (await db.meetingSchedule.findUnique({ where: { ownerId } })) ?? DEFAULT_SCHEDULE;
     const midnight = dayStart(date);
     const busy = await db.meeting.findMany({ where: {
       ownerId, status: { in: RESERVING }, startsAt: { lt: new Date(midnight + DAY) }, endsAt: { gt: new Date(midnight) },

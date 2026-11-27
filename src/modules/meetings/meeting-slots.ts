@@ -36,3 +36,13 @@ export function availableSlots(
   }
   return slots.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
 }
+
+/** Horario que se ofrece mientras el anunciante no configure el suyo: lunes a viernes y sábado por la mañana (hora de Bolivia). */
+export const DEFAULT_SCHEDULE = {
+  duration: 30,
+  blockedDates: [] as string[],
+  windows: [
+    ...[1, 2, 3, 4, 5].flatMap((day) => [{ day, start: "09:00", end: "13:00" }, { day, start: "15:00", end: "18:00" }]),
+    { day: 6, start: "09:00", end: "13:00" },
+  ] as MeetingWindowDto[],
+};
