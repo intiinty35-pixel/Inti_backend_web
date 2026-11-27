@@ -11,7 +11,7 @@ class CulqiAuthenticationDto {
 }
 
 export class CulqiTokenDto {
-  @IsString() @MaxLength(100) @Matches(/^tkn_test_[a-zA-Z0-9]+$/) token!: string;
+  @IsString() @MaxLength(100) @Matches(/^tkn_(?:test|live)_[a-zA-Z0-9]+$/, { message: "No pudimos procesar la tarjeta. Inténtalo de nuevo." }) token!: string;
   @IsOptional() @IsUUID("4") deviceId?: string;
   @IsOptional() @ValidateNested() @Type(() => CulqiAuthenticationDto) authentication?: CulqiAuthenticationDto;
 }
