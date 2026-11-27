@@ -29,6 +29,8 @@ export class PlanDto {
   @IsInt() @Min(1) @Max(10000) maxProperties!: number;
   @IsInt() @Min(1) @Max(12) maxPhotos!: number;
   @IsInt() @Min(0) @Max(10000) featuredLimit!: number;
+  /** Duración de la suscripción en días (un mes = 30). Si no se envía, no cambia. */
+  @IsOptional() @IsInt() @Min(1) @Max(730) durationDays?: number;
   @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(200, { each: true }) benefits!: string[];
   @IsInt() @Min(0) @Max(100) displayOrder!: number;
   @IsBoolean() isActive!: boolean;

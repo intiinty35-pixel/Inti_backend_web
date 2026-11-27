@@ -39,7 +39,7 @@ export class BillingOrdersService {
       const amounts = paymentAmounts(prices.priceBOB!, rate, input.currency);
       if (plan.priceCurrency === "USD") { amounts.amountUSD = plan.priceAmount; amounts.amount = input.currency === "USD" ? plan.priceAmount : amounts.amountBOB; }
       if (isCulqi && (amounts.amount.lt(1) || amounts.amount.gt(99999))) throw new BadRequestException("El importe del plan está fuera del rango de cobro admitido por Culqi.");
-      const snapshot: PlanSnapshot = { id: plan.id, name: plan.name, description: plan.description, priceBOB: prices.priceBOB!.toFixed(2), priceAmount: plan.priceAmount.toFixed(2), priceCurrency: plan.priceCurrency, durationDays: 30, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, benefits: plan.benefits };
+      const snapshot: PlanSnapshot = { id: plan.id, name: plan.name, description: plan.description, priceBOB: prices.priceBOB!.toFixed(2), priceAmount: plan.priceAmount.toFixed(2), priceCurrency: plan.priceCurrency, durationDays: plan.durationDays, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, benefits: plan.benefits };
       const order = await tx.paymentOrder.create({ data: {
         number: `INTI-${randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()}`,
         userId, planId: plan.id, methodId: null, currency: input.currency,
@@ -196,7 +196,7 @@ export class BillingOrdersService {
     if (replacingFreeAccess) await tx.subscription.updateMany({ where: { userId: user.id, source: { in: ["FREE", "TRIAL"] }, status: { in: ["ACTIVE", "PENDING"] } }, data: { status: "CANCELLED", cancelledAt: new Date() } });
     const snapshot = order.planSnapshot as unknown as PlanSnapshot;
     await tx.subscription.updateMany({ where: { userId: user.id, status: "ACTIVE", expiresAt: { lte: new Date() } }, data: { status: "EXPIRED" } });
-    const period = subscriptionPeriod(new Date(), replacingFreeAccess ? undefined : existing?.expiresAt);
+    const period = subscriptionPeriod(new Date(), replacingFreeAccess ? undefined : existing?.expiresAt, snapshot.durationDays > 0 ? snapshot.durationDays : 30);
     const subscription = await tx.subscription.create({ data: {
       userId: user.id, planId: order.planId, orderId: id, source: chargeId ? "CULQI_TEST" : "MANUAL", ...period,
       planName: snapshot.name, maxProperties: snapshot.maxProperties, maxPhotos: snapshot.maxPhotos,
@@ -219,7 +219,7 @@ export class BillingOrdersService {
       if (existing) throw new ConflictException("Ya tienes un plan vigente o una renovación programada.");
       await tx.subscription.updateMany({ where: { userId, status: "ACTIVE", expiresAt: { lte: new Date() } }, data: { status: "EXPIRED" } });
       const snapshot: PlanSnapshot = { id: plan.id, name: plan.name, description: plan.description, priceBOB: "0.00", priceAmount: "0.00", priceCurrency: plan.priceCurrency, durationDays: 30, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, benefits: plan.benefits };
-      const period = subscriptionPeriod(new Date());
+      const period = subscriptionPeriod(new Date(), undefined, plan.durationDays);
       const result = await tx.subscription.create({ data: { userId, planId, source: "FREE", ...period, planName: plan.name, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, planSnapshot: json(snapshot) } });
       await audit(tx, userId, result.id, "FREE_PLAN_ACTIVATED", userId, undefined, result);
       await queueEmail(tx, `subscription:${result.id}:free`, user.email, "Plan gratuito activado", `${plan.name} está activo durante 30 días, hasta ${result.expiresAt.toISOString()}. Puedes solicitar la publicación de tu propiedad para revisión.`);

@@ -31,7 +31,7 @@ export function planPrices(amount: Prisma.Decimal | null, currency: string, rate
   };
 }
 
-export function subscriptionPeriod(now: Date, previousExpiry?: Date) {
+export function subscriptionPeriod(now: Date, previousExpiry?: Date, days = 30) {
   const startsAt = previousExpiry && previousExpiry > now ? previousExpiry : now;
-  return { startsAt, expiresAt: new Date(startsAt.getTime() + 30 * DAY_MS), status: startsAt > now ? "PENDING" as const : "ACTIVE" as const };
+  return { startsAt, expiresAt: new Date(startsAt.getTime() + days * DAY_MS), status: startsAt > now ? "PENDING" as const : "ACTIVE" as const };
 }
