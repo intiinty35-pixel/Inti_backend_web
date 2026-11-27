@@ -67,11 +67,7 @@ curl -s https://intinmobiliaria.com/api/health      # {"status":"ok","service":"
 curl -sI https://intinmobiliaria.com/ | head -1      # HTTP/2 200
 ```
 
-Entra a `https://intinmobiliaria.com/iniciar-sesion` con `ADMIN_EMAIL` y `ADMIN_PASSWORD`. Para cargar datos de demostración (opcional):
-
-```bash
-cd ~/inti/Inti_backend_web/deploy && docker compose exec backend node prisma/seed-projects.cjs
-```
+Entra a `https://intinmobiliaria.com/iniciar-sesion` con `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
 
 ## 6. Actualizar
 

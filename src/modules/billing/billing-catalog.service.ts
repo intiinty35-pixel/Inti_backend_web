@@ -33,14 +33,11 @@ export class BillingCatalogService implements OnModuleInit {
 
   async updatePlan(id: string, input: PlanDto, actor: string) {
     if (input.featuredLimit > input.maxProperties) throw new BadRequestException("Los destacados no pueden superar el límite de propiedades.");
-    const amount = input.priceAmount ?? input.priceBOB;
-    if (amount === undefined) throw new BadRequestException("Indica el precio del plan.");
     return this.prisma.$transaction(async (tx) => {
       const before = await tx.commercialPlan.findUnique({ where: { id } });
       if (!before) throw new NotFoundException("Plan no encontrado.");
       if (before.archivedAt) throw new BadRequestException("Restaura el plan antes de editarlo.");
-      const { priceBOB: _legacy, priceAmount: _amount, ...fields } = input;
-      const result = await tx.commercialPlan.update({ where: { id }, data: { ...fields, priceAmount: new Prisma.Decimal(amount), priceBOB: input.priceCurrency === "BOB" ? new Prisma.Decimal(amount) : null } });
+      const result = await tx.commercialPlan.update({ where: { id }, data: { ...input, priceAmount: new Prisma.Decimal(input.priceAmount), priceCurrency: "USD", priceBOB: null } });
       await audit(tx, actor, id, "PLAN_UPDATED", undefined, before, result);
       return result;
     });
@@ -70,8 +67,13 @@ export class BillingCatalogService implements OnModuleInit {
   async updateSettings(input: BillingSettingsDto, actor: string) {
     if (new Prisma.Decimal(input.bobPerUsd).lte(0)) throw new BadRequestException("El tipo de cambio debe ser mayor que cero.");
     return this.prisma.$transaction(async (tx) => {
-      const before = await tx.billingSettings.findUnique({ where: { id: "billing" } });
-      const result = await tx.billingSettings.update({ where: { id: "billing" }, data: { bobPerUsd: new Prisma.Decimal(input.bobPerUsd), orderExpiryHours: input.orderExpiryHours } });
+      const before = await tx.billingSettings.findUniqueOrThrow({ where: { id: "billing" } });
+      const trialEnabled = input.trialEnabled ?? before.trialEnabled;
+      const trialPlanId = input.trialPlanId === undefined ? before.trialPlanId : input.trialPlanId;
+      if (trialEnabled && (!trialPlanId || !await tx.commercialPlan.findFirst({ where: { id: trialPlanId, isActive: true, archivedAt: null, priceAmount: { gt: 0 } } }))) {
+        throw new BadRequestException("Selecciona un plan publicado de pago para la promoción.");
+      }
+      const result = await tx.billingSettings.update({ where: { id: "billing" }, data: { bobPerUsd: new Prisma.Decimal(input.bobPerUsd), orderExpiryHours: input.orderExpiryHours, trialEnabled, trialPlanId, trialDays: input.trialDays } });
       await audit(tx, actor, "billing", "SETTINGS_UPDATED", undefined, before, result);
       return result;
     });

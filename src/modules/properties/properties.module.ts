@@ -11,6 +11,7 @@ import { PropertyReviewsController } from "./presentation/property-reviews.contr
 @Module({
   imports: [AuthModule],
   controllers: [PropertiesController, PropertyMediaController, PropertyReviewsController],
+  exports: [ListPropertiesUseCase],
   providers: [
     CreatePropertyUseCase,
     ListPropertiesUseCase,

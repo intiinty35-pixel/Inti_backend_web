@@ -2,7 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config";
 import type { UploadApiResponse, v2 } from "cloudinary";
 import { isSupportedImage } from "../../shared/image-signature";
-import { IMAGE_ROOT, ImageStorage, type ImageFolder, type StoredImage } from "../../shared/image-storage";
+import { IMAGE_FOLDERS, IMAGE_ROOT, ImageStorage, type ImageFolder, type StoredImage } from "../../shared/image-storage";
 import { PrismaService } from "../persistence/prisma.service";
 
 /** SDK de Cloudinary; se recibe por constructor para cargarlo de forma diferida y poder simularlo en las pruebas. */
@@ -51,11 +51,14 @@ export class CloudinaryImageStorage extends ImageStorage {
     if (candidates.length === 0) return;
 
     // Una imagen que otro registro sigue usando no se borra: el identificador llega desde el cliente al crear o editar.
-    const [projectRefs, propertyRefs] = await Promise.all([
+    const profileCandidates = candidates.filter(id => id.startsWith(`${IMAGE_FOLDERS.profiles}/`));
+    const [projectRefs, propertyRefs, profiles] = await Promise.all([
       this.prisma.projectMedia.findMany({ where: { publicId: { in: candidates } }, select: { publicId: true } }),
       this.prisma.propertyMedia.findMany({ where: { publicId: { in: candidates } }, select: { publicId: true } }),
+      profileCandidates.length ? this.prisma.user.findMany({ where: { avatarPublicId: { in: profileCandidates } }, select: { avatarPublicId: true } }) : [],
     ]);
     const inUse = new Set([...projectRefs, ...propertyRefs].map((item) => item.publicId));
+    for (const profile of profiles) if (profile.avatarPublicId) inUse.add(profile.avatarPublicId);
 
     await Promise.all(
       candidates
