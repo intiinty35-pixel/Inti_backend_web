@@ -38,7 +38,7 @@ export function validateEnvironment(env: Environment): Environment {
 
     const origins = text(env, "FRONTEND_ORIGIN").split(",").map((origin) => origin.trim());
     if (origins.some((origin) => !/^https:\/\/[^/\s]+$/.test(origin))) {
-      problems.push("FRONTEND_ORIGIN debe ser una o más URL https sin ruta final, separadas por comas (https://intinmobiliaria.com).");
+      problems.push("FRONTEND_ORIGIN debe ser una o más URL https sin ruta final, separadas por comas (https://bolivia.tiyuy.com).");
     }
 
     const hasCloudinaryParts = ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"].every((name) => text(env, name));

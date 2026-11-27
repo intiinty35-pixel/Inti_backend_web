@@ -1,6 +1,6 @@
 # Despliegue en el servidor — paso a paso
 
-Un solo dominio, `intinmobiliaria.com`, atendido por contenedores detrás de Nginx:
+Un solo dominio, `bolivia.tiyuy.com`, atendido por contenedores detrás de Nginx:
 
 ```
                     ┌─ /      → 127.0.0.1:3100  contenedor inti_frontend (Next.js)
@@ -15,7 +15,7 @@ La base de datos corre en este mismo servidor, en un contenedor, y solo el backe
 ## 1. Requisitos del servidor (una sola vez)
 
 - Linux con **Docker** y el plugin **Docker Compose**, **Nginx**, **Certbot** y **git**.
-- El DNS de `intinmobiliaria.com` apuntando a la IP del servidor, y los puertos 80 y 443 abiertos.
+- El DNS de `bolivia.tiyuy.com` apuntando a la IP del servidor, y los puertos 80 y 443 abiertos.
 - Una cuenta de **Cloudinary** para las imágenes.
 
 ```bash
@@ -49,25 +49,25 @@ cd Inti_frontend_web
 sh deploy/deploy.sh
 ```
 
-No necesita `.env`: usa `https://intinmobiliaria.com/api` por defecto. Si quieres mostrar las redes sociales en el pie de página, copia `.env.example` a `.env`, completa las URL y repite el comando.
+No necesita `.env`: usa `https://bolivia.tiyuy.com/api` por defecto. Si quieres mostrar las redes sociales en el pie de página, copia `.env.example` a `.env`, completa las URL y repite el comando.
 
 ## 4. Nginx y HTTPS (una sola vez)
 
 ```bash
-sudo cp ~/inti/Inti_frontend_web/deploy/nginx/intinmobiliaria.com.conf /etc/nginx/sites-available/
-sudo ln -s /etc/nginx/sites-available/intinmobiliaria.com.conf /etc/nginx/sites-enabled/
+sudo cp ~/inti/Inti_frontend_web/deploy/nginx/bolivia.tiyuy.com.conf /etc/nginx/sites-available/
+sudo ln -s /etc/nginx/sites-available/bolivia.tiyuy.com.conf /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d intinmobiliaria.com
+sudo certbot --nginx -d bolivia.tiyuy.com
 ```
 
 ## 5. Verificación
 
 ```bash
-curl -s https://intinmobiliaria.com/api/health      # {"status":"ok","service":"inti-backend",...}
-curl -sI https://intinmobiliaria.com/ | head -1      # HTTP/2 200
+curl -s https://bolivia.tiyuy.com/api/health      # {"status":"ok","service":"inti-backend",...}
+curl -sI https://bolivia.tiyuy.com/ | head -1      # HTTP/2 200
 ```
 
-Entra a `https://intinmobiliaria.com/iniciar-sesion` con `ADMIN_EMAIL` y `ADMIN_PASSWORD`. Para cargar datos de demostración (opcional):
+Entra a `https://bolivia.tiyuy.com/iniciar-sesion` con `ADMIN_EMAIL` y `ADMIN_PASSWORD`. Para cargar datos de demostración (opcional):
 
 ```bash
 docker exec inti_backend node prisma/seed-demo.cjs        # 4 propiedades

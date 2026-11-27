@@ -7,9 +7,9 @@ const production = {
   DATABASE_URL: "postgresql://inti:inti@db.example.com:6543/postgres?pgbouncer=true",
   DIRECT_URL: "postgresql://inti:inti@db.example.com:5432/postgres",
   AUTH_SECRET: "s".repeat(40),
-  ADMIN_EMAIL: "admin@intinmobiliaria.com",
+  ADMIN_EMAIL: "admin@bolivia.tiyuy.com",
   ADMIN_PASSWORD: "una-clave-larga-123",
-  FRONTEND_ORIGIN: "https://intinmobiliaria.com",
+  FRONTEND_ORIGIN: "https://bolivia.tiyuy.com",
   CLOUDINARY_CLOUD_NAME: "demo",
   CLOUDINARY_API_KEY: "key",
   CLOUDINARY_API_SECRET: "secret",
@@ -46,8 +46,8 @@ describe("validateEnvironment", () => {
     ["AUTH_SECRET corto", { AUTH_SECRET: "corto" }, /AUTH_SECRET/],
     ["ADMIN_EMAIL inválido", { ADMIN_EMAIL: "admin" }, /ADMIN_EMAIL/],
     ["ADMIN_PASSWORD corta", { ADMIN_PASSWORD: "123" }, /ADMIN_PASSWORD/],
-    ["FRONTEND_ORIGIN sin https", { FRONTEND_ORIGIN: "http://intinmobiliaria.com" }, /FRONTEND_ORIGIN/],
-    ["FRONTEND_ORIGIN con ruta", { FRONTEND_ORIGIN: "https://intinmobiliaria.com/app" }, /FRONTEND_ORIGIN/],
+    ["FRONTEND_ORIGIN sin https", { FRONTEND_ORIGIN: "http://bolivia.tiyuy.com" }, /FRONTEND_ORIGIN/],
+    ["FRONTEND_ORIGIN con ruta", { FRONTEND_ORIGIN: "https://bolivia.tiyuy.com/app" }, /FRONTEND_ORIGIN/],
     ["Cloudinary sin secreto", { CLOUDINARY_API_SECRET: "" }, /Cloudinary/],
   ])("en producción rechaza %s", (_name, override, message) => {
     expect(() => validateEnvironment({ ...production, ...override })).toThrow(message);
@@ -65,6 +65,6 @@ describe("validateEnvironment", () => {
   });
 
   it("en producción admite varios orígenes separados por comas", () => {
-    expect(() => validateEnvironment({ ...production, FRONTEND_ORIGIN: "https://intinmobiliaria.com, https://www.intinmobiliaria.com" })).not.toThrow();
+    expect(() => validateEnvironment({ ...production, FRONTEND_ORIGIN: "https://bolivia.tiyuy.com, https://www.bolivia.tiyuy.com" })).not.toThrow();
   });
 });

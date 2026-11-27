@@ -108,7 +108,7 @@ Las pruebas e2e usan un esquema propio y aleatorio dentro de una base PostgreSQL
 
 ## Despliegue
 
-Pensado para un servidor con Docker y Nginx. El sitio completo vive en un solo dominio: `https://intinmobiliaria.com/` (frontend) y `https://intinmobiliaria.com/api/` (esta API). **La base de datos PostgreSQL corre en el mismo servidor**, en un contenedor sin puertos públicos y con un volumen persistente; las imágenes van a Cloudinary, no al disco del servidor.
+Pensado para un servidor con Docker y Nginx. El sitio completo vive en un solo dominio: `https://bolivia.tiyuy.com/` (frontend) y `https://bolivia.tiyuy.com/api/` (esta API). **La base de datos PostgreSQL corre en el mismo servidor**, en un contenedor sin puertos públicos y con un volumen persistente; las imágenes van a Cloudinary, no al disco del servidor.
 
 Primer despliegue, en el servidor:
 
@@ -121,6 +121,6 @@ sh deploy/deploy.sh
 
 Cada actualización posterior es solo `sh deploy/deploy.sh`: trae el código, reconstruye la imagen, reinicia los contenedores, **aplica las migraciones pendientes al arrancar** y espera a que `/api/health` responda. Si algo falta o falla, el script se detiene y muestra los registros.
 
-- La API escucha solo en `127.0.0.1:3101`; Nginx la publica en `/api/`. La configuración de Nginx está en `Inti_frontend_web/deploy/nginx/intinmobiliaria.com.conf`.
+- La API escucha solo en `127.0.0.1:3101`; Nginx la publica en `/api/`. La configuración de Nginx está en `Inti_frontend_web/deploy/nginx/bolivia.tiyuy.com.conf`.
 - **Respaldos:** `sh deploy/backup-db.sh` guarda un volcado comprimido y conserva los 14 más recientes; la guía explica cómo programarlo y cómo restaurar.
 - Guía completa, con HTTPS, verificación y problemas comunes: `deploy/DESPLIEGUE.md`.
