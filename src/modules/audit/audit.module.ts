@@ -7,6 +7,7 @@ import { SessionGuard } from "../auth/session.guard";
 import { AdminGuard } from "../auth/admin.guard";
 import { auditContext, AuditContext, AuditRequest } from "./audit-context";
 import { AuditService, classifyRequest } from "./audit.service";
+import { AuditRetentionService } from "./audit-retention.service";
 import { AuditQueryDto } from "./audit.dto";
 
 interface AuditResponse { statusCode: number; setHeader(name: string, value: string): void; on(event: string, callback: () => void): void }
@@ -54,7 +55,7 @@ class AuditController {
   @Get(":id") detail(@Param("id") id: string) { return this.audit.detail(id); }
 }
 
-@Module({ imports: [AuthModule], controllers: [AuditController], providers: [AuditService, AuditMiddleware, { provide: APP_INTERCEPTOR, useClass: AuditInterceptor }] })
+@Module({ imports: [AuthModule], controllers: [AuditController], providers: [AuditService, AuditRetentionService, AuditMiddleware, { provide: APP_INTERCEPTOR, useClass: AuditInterceptor }] })
 export class AuditModule implements NestModule {
   configure(consumer: MiddlewareConsumer) { consumer.apply(AuditMiddleware).forRoutes({ path: "{*path}", method: RequestMethod.ALL }); }
 }
