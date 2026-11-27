@@ -1,4 +1,4 @@
-import { Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import type { GatewayChargeRequest, GatewayChargeResult, PaymentProvider } from "./payment-provider";
 
 interface CulqiCharge {
@@ -20,6 +20,8 @@ interface CulqiEvent {
 
 @Injectable()
 export class CulqiPaymentProvider implements PaymentProvider {
+  private readonly logger = new Logger(CulqiPaymentProvider.name);
+
   /** El pago con tarjeta está disponible para todos los usuarios cuando las llaves de Culqi están completas. */
   checkoutKeyForUser(_userId: string) {
     return this.checkoutKey;
@@ -56,8 +58,9 @@ export class CulqiPaymentProvider implements PaymentProvider {
         signal: AbortSignal.timeout(15000),
         redirect: "error",
       });
-      if (response.status === 402) return { status: "REJECTED", reason: "Culqi rechazó el pago con esta tarjeta." };
-      if (response.status === 400 || response.status === 422) return { status: "REJECTED", reason: "Culqi rechazó los datos del pago." };
+      if (!response.ok) await this.logFailure(input.orderId, response);
+      if (response.status === 402) return { status: "REJECTED", reason: "Tu banco rechazó el pago con esta tarjeta. Prueba con otra tarjeta." };
+      if (response.status === 400 || response.status === 422) return { status: "REJECTED", reason: "No pudimos procesar el pago en este momento. Inténtalo de nuevo o escríbenos a info@saberoconsulting.com indicando tu número de orden." };
       if (response.status !== 201 && response.status !== 200) return { status: "PENDING" };
       const charge = await response.json() as CulqiCharge;
       if (response.status === 200 && charge.object !== "charge") {
@@ -67,6 +70,17 @@ export class CulqiPaymentProvider implements PaymentProvider {
       return { status: "APPROVED", chargeId: charge.id };
     } catch {
       return { status: "PENDING" };
+    }
+  }
+
+  /** Deja en el registro del servidor (no en la respuesta al cliente) el motivo que da Culqi, para poder diagnosticar rechazos. Nunca incluye datos de tarjeta. */
+  private async logFailure(orderId: string, response: Response) {
+    try {
+      const body = await response.clone().json() as Record<string, unknown>;
+      const detail = { type: body.type, code: body.code, param: body.param, merchant_message: body.merchant_message, user_message: body.user_message };
+      this.logger.warn(`Culqi respondió ${response.status} al cobrar la orden ${orderId}: ${JSON.stringify(detail)}`);
+    } catch {
+      this.logger.warn(`Culqi respondió ${response.status} al cobrar la orden ${orderId} (sin detalle).`);
     }
   }
 
