@@ -75,7 +75,8 @@ export class IzipayPaymentProvider {
     return {
       available: true as const,
       mode: this.mode,
-      publicKey: credentials.publicKey,
+      // El formulario exige la clave completa «NÚMERO_DE_TIENDA:testpublickey_…»; si se guardó sin el prefijo, se añade.
+      publicKey: credentials.publicKey.includes(":") ? credentials.publicKey : `${credentials.username}:${credentials.publicKey}`,
       scriptUrl: `${client}/stable/kr-payment-form.min.js`,
       themeCssUrl: `${client}/ext/classic.css`,
       themeScriptUrl: `${client}/ext/classic.js`,

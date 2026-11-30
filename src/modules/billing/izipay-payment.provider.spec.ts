@@ -15,7 +15,7 @@ describe("Izipay", () => {
   beforeEach(() => {
     jest.replaceProperty(process, "env", {
       ...process.env, IZIPAY_MODE: "TEST", IZIPAY_USERNAME: "12345678",
-      IZIPAY_PASSWORD_TEST: "testpassword_secret", IZIPAY_PUBLIC_KEY_TEST: "12345678:testpublickey_x", IZIPAY_HMAC_KEY_TEST: "hmac-secret",
+      IZIPAY_PASSWORD_TEST: "testpassword_secret", IZIPAY_PUBLIC_KEY_TEST: "testpublickey_x", IZIPAY_HMAC_KEY_TEST: "hmac-secret",
       IZIPAY_PASSWORD_PROD: "", IZIPAY_PUBLIC_KEY_PROD: "", IZIPAY_HMAC_KEY_PROD: "",
     });
   });
@@ -28,6 +28,14 @@ describe("Izipay", () => {
     process.env.IZIPAY_MODE = "PRODUCTION";
     expect(provider.available).toBe(false);
     expect(provider.publicConfig()).toEqual({ available: false });
+  });
+
+  it("sends the public key to the form with the shop number prefix, without duplicating it", () => {
+    expect(provider.publicConfig()).toMatchObject({ publicKey: "12345678:testpublickey_x" });
+    process.env.IZIPAY_PUBLIC_KEY_TEST = "12345678:testpublickey_x";
+    expect(provider.publicConfig()).toMatchObject({ publicKey: "12345678:testpublickey_x" });
+    process.env.IZIPAY_PUBLIC_KEY_TEST = "testpublickey_x";
+    expect(provider.publicConfig()).toMatchObject({ publicKey: "12345678:testpublickey_x" });
   });
 
   it("validates the browser signature with the HMAC key and the IPN signature with the password", () => {
