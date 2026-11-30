@@ -2,22 +2,12 @@ import { Type } from "class-transformer";
 import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
 import { PaymentOrderStatus } from "@prisma/client";
 
-class CulqiAuthenticationDto {
-  @IsString() @Matches(/^\d{2}$/) eci!: string;
-  @IsString() @MaxLength(256) @Matches(/^[A-Za-z0-9+/=_-]*$/) xid!: string;
-  @IsString() @MaxLength(256) @Matches(/^[A-Za-z0-9+/=_-]+$/) cavv!: string;
-  @IsString() @Matches(/^[12]\.\d{1,2}\.\d{1,2}$/) protocolVersion!: string;
-  @IsOptional() @IsUUID() directoryServerTransactionId?: string;
-}
-
-export class CulqiTokenDto {
-  @IsString() @MaxLength(100) @Matches(/^tkn_(?:test|live)_[a-zA-Z0-9]+$/, { message: "No pudimos procesar la tarjeta. Inténtalo de nuevo." }) token!: string;
-  @IsOptional() @IsUUID("4") deviceId?: string;
-  @IsOptional() @ValidateNested() @Type(() => CulqiAuthenticationDto) authentication?: CulqiAuthenticationDto;
-}
-
-export class CulqiChargeDto {
-  @IsString() @MaxLength(100) @Matches(/^chr_(?:test|live)_[a-zA-Z0-9]+$/) chargeId!: string;
+/** Respuesta firmada que el formulario de Izipay entrega al navegador (kr-answer, kr-hash, kr-hash-key, kr-hash-algorithm). */
+export class IzipayAnswerDto {
+  @IsString() @MaxLength(50000) answer!: string;
+  @IsString() @Matches(/^[0-9a-fA-F]{64}$/) hash!: string;
+  @IsIn(["sha256_hmac", "password"]) hashKey!: string;
+  @IsIn(["sha256_hmac"]) algorithm!: string;
 }
 
 export class PlanDto {

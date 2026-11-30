@@ -16,7 +16,7 @@ describe("public property details", () => {
     expect(result).not.toHaveProperty("ownerId");
     expect(result).not.toHaveProperty("ownerEmail");
     expect(result.publisher).toEqual({ id: "u1", name: "Agente", role: "AGENT", memberSince: "2026-01-01T00:00:00.000Z", publishedProperties: 1, areas: ["Centro, La Paz"] });
-    expect(prisma.user.findUnique).toHaveBeenCalledWith({ where: { id: "u1" }, select: { name: true, role: true, createdAt: true } });
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({ where: { id: "u1" }, select: { name: true, role: true, createdAt: true, avatarUrl: true } });
   });
   it("does not expose drafts or unavailable properties", async () => {
     list.execute.mockResolvedValue([{ ...published, status: "DRAFT" }]);

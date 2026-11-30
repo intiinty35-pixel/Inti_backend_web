@@ -1,4 +1,4 @@
-import { Body, CanActivate, Controller, Delete, ExecutionContext, Get, Header, HttpCode, HttpException, Injectable, Ip, Param, Patch, Post, Put, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, CanActivate, Controller, Delete, ExecutionContext, Get, Header, HttpCode, HttpException, Injectable, Ip, Param, Patch, Post, Put, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
 import { RateLimiter } from "../../common/rate-limiter";
@@ -7,11 +7,10 @@ import { AdminGuard } from "../auth/admin.guard";
 import { SessionGuard, type AuthenticatedRequest } from "../auth/session.guard";
 import { BillingCatalogService } from "./billing-catalog.service";
 import { BillingOrdersService } from "./billing-orders.service";
-import { CulqiPaymentProvider } from "./culqi-payment.provider";
 import { PaymentReceiptsService, ReceiptUpload } from "./payment-receipts.service";
 import { SubscriptionPolicyService } from "./subscription-policy.service";
 import { BillingAccountsService } from "./billing-accounts.service";
-import { AccountStateDto, BillingQueryDto, BillingSettingsDto, CreateOrderDto, CulqiChargeDto, CulqiTokenDto, PaymentMethodDto, PlanDto, PlanVisibilityDto, PublicationDecisionDto, PublicationDto, ReviewPaymentDto } from "./billing.dto";
+import { AccountStateDto, BillingQueryDto, BillingSettingsDto, CreateOrderDto, IzipayAnswerDto, PaymentMethodDto, PlanDto, PlanVisibilityDto, PublicationDecisionDto, PublicationDto, ReviewPaymentDto } from "./billing.dto";
 
 @Injectable()
 export class BillingRateGuard implements CanActivate {
@@ -29,32 +28,43 @@ export class BillingCatalogController {
   @Get("catalog") catalogPublic() { return this.catalog.catalog(); }
 }
 
-@Controller("billing/culqi")
-export class CulqiWebhookController {
+/** Notificación servidor a servidor (IPN) de Izipay. Es pública: su autenticidad se comprueba con la firma, no con la sesión. */
+@Controller("billing/izipay")
+export class IzipayIpnController {
   private readonly limiter = new RateLimiter(120, 60000);
   constructor(private readonly orders: BillingOrdersService) {}
 
-  @Post("webhook")
-  @HttpCode(204)
-  async receive(@Body("id") id: unknown, @Ip() ip: string) {
+  @Post("ipn")
+  @HttpCode(200)
+  async receive(@Body() body: Record<string, unknown>, @Ip() ip: string) {
     if (!this.limiter.allow(ip)) throw new HttpException("Demasiadas solicitudes.", 429);
-    if (typeof id === "string") await this.orders.receiveCulqiEvent(id);
+    const valid = await this.orders.receiveIzipayIpn({ answer: body?.["kr-answer"], hash: body?.["kr-hash"], hashKey: body?.["kr-hash-key"], algorithm: body?.["kr-hash-algorithm"] });
+    if (!valid) throw new BadRequestException("Firma no válida.");
+    return "OK";
   }
 }
 
 @Controller("billing")
 @UseGuards(SessionGuard, BillingRateGuard)
 export class BillingController {
-  constructor(private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly subscriptions: SubscriptionPolicyService, private readonly culqi: CulqiPaymentProvider) {}
-  @Get("culqi/config")
+  constructor(private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly subscriptions: SubscriptionPolicyService) {}
+  @Get("izipay/config")
   @Header("Cache-Control", "private, no-store")
-  culqiConfig(@Req() req: AuthenticatedRequest) { return { publicKey: this.culqi.checkoutKeyForUser(req.auth.id) ?? null }; }
+  izipayConfig() { const { available, mode } = this.orders.izipayConfig() as { available: boolean; mode?: string }; return { available, mode: mode ?? null }; }
   @Get("account") account(@Req() req: AuthenticatedRequest) { return this.subscriptions.account(req.auth.id); }
   @Get("orders") list(@Query() query: BillingQueryDto, @Req() req: AuthenticatedRequest) { return this.orders.list(query, req.auth.id); }
   @Get("orders/:id") detail(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.detail(id, req.auth.id); }
   @Post("orders") create(@Body() input: CreateOrderDto, @Req() req: AuthenticatedRequest) { return this.orders.create(req.auth.id, input); }
-  @Post("orders/:id/culqi-charge")
-  charge(@Param("id") id: string, @Body() input: CulqiTokenDto, @Req() req: AuthenticatedRequest) { return this.orders.chargeWithCulqi(id, req.auth.id, input.token, input.deviceId, input.authentication); }
+  @Post("orders/:id/izipay-token")
+  @HttpCode(200)
+  @Header("Cache-Control", "private, no-store")
+  izipayToken(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.startIzipayPayment(id, req.auth.id); }
+  @Post("orders/:id/izipay-confirm")
+  @HttpCode(200)
+  izipayConfirm(@Param("id") id: string, @Body() input: IzipayAnswerDto, @Req() req: AuthenticatedRequest) { return this.orders.confirmIzipayFromBrowser(id, req.auth.id, { answer: input.answer, hash: input.hash, hashKey: input.hashKey, algorithm: input.algorithm }); }
+  @Post("orders/:id/izipay-sync")
+  @HttpCode(200)
+  izipaySync(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.syncIzipay(id, req.auth.id); }
   @Post("plans/:id/activate-free") free(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.activateFree(req.auth.id, id); }
   @Patch("orders/:id/cancel") cancel(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.cancel(id, req.auth.id); }
   @Post("orders/:id/receipts")
@@ -93,8 +103,6 @@ export class BillingAdminController {
   @Get("payment-approvals") listPaymentApprovals(@Query() query: BillingQueryDto) { return this.orders.listForApproval(query); }
   @Get("orders/:id") detail(@Param("id") id: string) { return this.orders.detail(id); }
   @Patch("orders/:id/review") review(@Param("id") id: string, @Body() input: ReviewPaymentDto, @Req() req: AuthenticatedRequest) { return this.orders.review(id, req.auth.id, input); }
-  @Post("orders/:id/culqi-reconcile")
-  reconcile(@Param("id") id: string, @Body() input: CulqiChargeDto, @Req() req: AuthenticatedRequest) { return this.orders.reconcileCulqi(id, input.chargeId, req.auth.id); }
   @Patch("payment-approvals/:id/decision") decidePayment(@Param("id") id: string, @Body() input: ReviewPaymentDto, @Req() req: AuthenticatedRequest) { return this.orders.review(id, req.auth.id, input); }
   @Get("dashboard") dashboard(@Query() query: BillingQueryDto) { return this.orders.dashboard(query); }
   @Get("receipts/:id")

@@ -36,7 +36,7 @@ export class PaymentReceiptsService {
         const user = await lockBillingUser(tx, userId);
         const order = await tx.paymentOrder.findFirst({ where: { id: orderId, userId } });
         if (!order) throw new NotFoundException("Orden no encontrada.");
-        if (!order.methodId) throw new ConflictException("Las órdenes Culqi se verifican directamente con la pasarela.");
+        if (!order.methodId) throw new ConflictException("Las órdenes con tarjeta se confirman directamente con la pasarela.");
         if (!["PENDING", "REJECTED"].includes(order.status) || order.expiresAt <= new Date()) throw new ConflictException("La orden no admite comprobantes o ya venció. Revisa su estado o crea una nueva.");
         if (await tx.paymentReceipt.count({ where: { orderId } }) >= 20) throw new BadRequestException("Alcanzaste el límite de reenvíos de esta orden. Consulta al administrador.");
         const receipt = await tx.paymentReceipt.create({ data: { orderId, fileKey, originalName: file.originalname.slice(0, 200), mimeType, size: file.size } });

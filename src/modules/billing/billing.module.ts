@@ -7,14 +7,14 @@ import { BillingMaintenanceService } from "./billing-maintenance.service";
 import { PaymentReceiptsService } from "./payment-receipts.service";
 import { SubscriptionPolicyService } from "./subscription-policy.service";
 import { ManualPaymentProviders } from "./manual-payment.provider";
-import { CulqiPaymentProvider } from "./culqi-payment.provider";
-import { BillingAdminController, BillingCatalogController, BillingController, BillingRateGuard, CulqiWebhookController } from "./billing.controller";
+import { IzipayPaymentProvider } from "./izipay-payment.provider";
+import { BillingAdminController, BillingCatalogController, BillingController, BillingRateGuard, IzipayIpnController } from "./billing.controller";
 
 @Global()
 @Module({
   imports: [AuthModule],
-  controllers: [BillingCatalogController, BillingController, BillingAdminController, CulqiWebhookController],
-  providers: [BillingCatalogService, BillingOrdersService, BillingAccountsService, BillingMaintenanceService, PaymentReceiptsService, SubscriptionPolicyService, ManualPaymentProviders, CulqiPaymentProvider, BillingRateGuard],
+  controllers: [BillingCatalogController, BillingController, BillingAdminController, IzipayIpnController],
+  providers: [BillingCatalogService, BillingOrdersService, BillingAccountsService, BillingMaintenanceService, PaymentReceiptsService, SubscriptionPolicyService, ManualPaymentProviders, IzipayPaymentProvider, BillingRateGuard],
   exports: [SubscriptionPolicyService, BillingAccountsService],
 })
 export class BillingModule {}

@@ -1,13 +1,16 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { PaymentOrderStatus, Prisma, type PaymentOrder, type User } from "@prisma/client";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { PrismaService } from "../../infrastructure/persistence/prisma.service";
 import { BillingQueryDto, CreateOrderDto, ReviewPaymentDto } from "./billing.dto";
 import { DEFAULT_BOB_PER_USD, paymentAmounts, planPrices, PlanSnapshot, subscriptionPeriod } from "./billing.rules";
 import { audit, json, lockBillingUser, movePublications, queueEmail } from "./billing.store";
 import { ManualPaymentProviders } from "./manual-payment.provider";
-import { CulqiPaymentProvider } from "./culqi-payment.provider";
-import type { GatewayAuthentication } from "./payment-provider";
+import { IzipayPaymentProvider, type IzipayAnswer } from "./izipay-payment.provider";
+
+/** Actor que queda registrado en la auditoría y en `reviewedBy` cuando Izipay confirma un pago. */
+const IZIPAY_ACTOR = "IZIPAY";
+const GATEWAY_ORDER = { methodId: null, currency: "USD" } as const;
 
 const orderInclude = {
   user: { select: { id: true, name: true, email: true } },
@@ -17,19 +20,20 @@ const orderInclude = {
 
 @Injectable()
 export class BillingOrdersService {
-  constructor(private readonly prisma: PrismaService, private readonly providers: ManualPaymentProviders, private readonly culqi: CulqiPaymentProvider) {}
+  private readonly logger = new Logger(BillingOrdersService.name);
+
+  constructor(private readonly prisma: PrismaService, private readonly providers: ManualPaymentProviders, private readonly izipay: IzipayPaymentProvider) {}
 
   async create(userId: string, input: CreateOrderDto) {
     return this.prisma.$transaction(async (tx) => {
-      const user = await lockBillingUser(tx, userId);
+      await lockBillingUser(tx, userId);
       const plan = await tx.commercialPlan.findFirst({ where: { id: input.planId, isActive: true, archivedAt: null } });
-      const isCulqi = !input.methodId || input.methodId === "culqi" || input.methodId === "culqi-test";
-      if (!isCulqi) throw new BadRequestException("Solo se aceptan pagos con tarjeta.");
+      if (input.methodId && input.methodId !== "izipay") throw new BadRequestException("Solo se aceptan pagos con tarjeta.");
       const settings = await tx.billingSettings.findUniqueOrThrow({ where: { id: "billing" } });
       if (!plan?.priceAmount) throw new BadRequestException("Selecciona un plan activo.");
       if (plan.priceAmount.isZero()) throw new BadRequestException("Este plan es gratuito. Actívalo sin crear una orden de pago.");
       if (plan.priceCurrency !== "USD") throw new BadRequestException("El administrador debe confirmar el precio de este plan en USD.");
-      if (!this.culqi.checkoutKeyForUser(userId) || input.currency !== "USD") throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
+      if (!this.izipay.available || input.currency !== "USD") throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
       const active = await tx.subscription.findFirst({ where: { userId, source: { notIn: ["FREE", "TRIAL"] }, status: { in: ["ACTIVE", "PENDING"] }, expiresAt: { gt: new Date() } }, orderBy: { expiresAt: "desc" } });
       if (active) throw new ConflictException(`Ya tienes el plan ${active.planName} activo hasta el ${active.expiresAt.toISOString().slice(0, 10)}. Podrás contratar otro plan cuando venza.`);
       const pending = await tx.paymentOrder.findFirst({ where: { userId, OR: [{ status: "UNDER_REVIEW" }, { status: "PENDING", expiresAt: { gt: new Date() } }] } });
@@ -38,17 +42,17 @@ export class BillingOrdersService {
       const prices = planPrices(plan.priceAmount, plan.priceCurrency, rate);
       const amounts = paymentAmounts(prices.priceBOB!, rate, input.currency);
       if (plan.priceCurrency === "USD") { amounts.amountUSD = plan.priceAmount; amounts.amount = input.currency === "USD" ? plan.priceAmount : amounts.amountBOB; }
-      if (isCulqi && (amounts.amount.lt(1) || amounts.amount.gt(99999))) throw new BadRequestException("El importe del plan está fuera del rango de cobro admitido por Culqi.");
+      if (amounts.amount.lte(0) || amounts.amount.gt(99999)) throw new BadRequestException("El importe del plan está fuera del rango de cobro admitido.");
       const snapshot: PlanSnapshot = { id: plan.id, name: plan.name, description: plan.description, priceBOB: prices.priceBOB!.toFixed(2), priceAmount: plan.priceAmount.toFixed(2), priceCurrency: plan.priceCurrency, durationDays: plan.durationDays, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, benefits: plan.benefits };
       const order = await tx.paymentOrder.create({ data: {
         number: `INTI-${randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()}`,
-        userId, planId: plan.id, methodId: null, currency: input.currency,
+        userId, planId: plan.id, methodId: null, currency: "USD",
         ...amounts,
-        planSnapshot: json(snapshot), methodSnapshot: json({ name: "Tarjeta (Culqi)", type: "CULQI_TEST" }),
+        // `live` distingue los cobros reales (producción) de los de prueba: solo los reales cuentan como ingresos en el panel.
+        planSnapshot: json(snapshot), methodSnapshot: json({ name: "Tarjeta (Izipay)", type: "IZIPAY", chargeCurrency: "USD", live: this.izipay.mode === "PRODUCTION" }),
         expiresAt: new Date(Date.now() + settings.orderExpiryHours * 3600000),
       } });
       await audit(tx, userId, order.id, "ORDER_CREATED", userId, undefined, order);
-      if (!isCulqi) await queueEmail(tx, `order:${order.id}:created`, user.email, "Orden de pago creada", `Orden ${order.number}: ${plan.name}. Transfiere exactamente ${order.amount} ${order.currency}. Consulta las instrucciones y adjunta el comprobante en tu cuenta.`);
       return order;
     }, { timeout: 30000 });
   }
@@ -113,79 +117,152 @@ export class BillingOrdersService {
     }, { timeout: 30000 });
   }
 
-  async chargeWithCulqi(id: string, userId: string, token: string, deviceId?: string, authentication?: GatewayAuthentication) {
-    if (!this.culqi.checkoutKeyForUser(userId)) throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
-    const challengeHash = createHash("sha256").update(JSON.stringify([token, deviceId])).digest("hex");
-    const claim = await this.prisma.$transaction(async (tx) => {
-      const user = await lockBillingUser(tx, userId);
-      const order = await tx.paymentOrder.findFirst({ where: { id, userId, methodId: null, currency: "USD" } });
-      if (!order) throw new NotFoundException("Orden Culqi no encontrada.");
-      if (order.expiresAt <= new Date()) return { order };
-      if (authentication) {
-        if (!deviceId || order.status !== "UNDER_REVIEW" || order.gatewayChallengeHash !== challengeHash) return { order };
-      } else if (order.status !== "PENDING") return { order };
-      await tx.paymentOrder.update({ where: { id }, data: { status: "UNDER_REVIEW", gatewayChallengeHash: null } });
-      await audit(tx, userId, id, authentication ? "CULQI_3DS_SUBMITTED" : "CULQI_CHARGE_STARTED", userId);
-      return { order, email: user.email };
-    });
-    if (!claim.email) return { status: claim.order.status };
-
-    const result = await this.culqi.charge({
-      orderId: id, amount: claim.order.amount.mul(100).toNumber(), currency: "USD", email: claim.email, token, deviceId, authentication,
-    });
-    if (result.status === "PENDING") {
-      await this.prisma.$transaction(async (tx) => {
-        await audit(tx, "CULQI_TEST", id, "CULQI_CHARGE_UNCONFIRMED", userId);
-      });
-      const current = await this.prisma.paymentOrder.findUniqueOrThrow({ where: { id }, select: { status: true } });
-      return current;
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const user = await lockBillingUser(tx, userId);
-      const order = await tx.paymentOrder.findUniqueOrThrow({ where: { id } });
-      if (order.status !== "UNDER_REVIEW") return { status: order.status };
-      if (result.status === "AUTHENTICATION_REQUIRED") {
-        await tx.paymentOrder.update({ where: { id }, data: { gatewayChallengeHash: challengeHash, expiresAt: new Date(Math.min(order.expiresAt.getTime(), Date.now() + 600_000)) } });
-        await audit(tx, "CULQI_TEST", id, "CULQI_3DS_REQUIRED", userId);
-        return { status: result.status };
-      }
-      if (result.status === "REJECTED") {
-        await tx.paymentOrder.update({ where: { id }, data: { status: "REJECTED", rejectionReason: result.reason } });
-        await audit(tx, "CULQI_TEST", id, "PAYMENT_REJECTED", userId, undefined, undefined, result.reason);
-        await queueEmail(tx, `order:${id}:culqi-rejected`, user.email, "Pago con tarjeta rechazado", `Orden ${order.number}. ${result.reason} Puedes consultar el estado e iniciar una nueva orden desde tu cuenta.`);
-        return { status: "REJECTED" };
-      }
-      const approved = await this.approve(tx, order, user, "CULQI_TEST", result.chargeId);
-      return { status: approved.status };
-    }, { timeout: 30000 });
+  /** Configuración pública del formulario de Izipay (sin secretos). */
+  izipayConfig() {
+    return this.izipay.publicConfig();
   }
 
-  async reconcileCulqi(id: string, chargeId: string, actor: string) {
-    const initial = await this.prisma.paymentOrder.findFirst({ where: { id, methodId: null, currency: "USD" } });
-    if (!initial) throw new NotFoundException("Orden Culqi no encontrada.");
-    if (initial.status === "APPROVED" && initial.gatewayChargeId === chargeId) return { status: initial.status };
-    if (initial.status !== "UNDER_REVIEW" || !await this.culqi.verify(chargeId, { orderId: id, amount: initial.amount.mul(100).toNumber(), currency: "USD" })) {
-      throw new ConflictException("Culqi no confirmó un cargo válido para esta orden.");
+  /**
+   * Crea el formToken para que el usuario pague su orden. Antes de crearlo consulta a Izipay: si la orden ya figura pagada
+   * (pago confirmado por IPN o desde otra pestaña), la aprueba en vez de permitir un segundo cobro.
+   */
+  async startIzipayPayment(id: string, userId: string) {
+    if (!this.izipay.available) throw new BadRequestException("El pago con tarjeta no está disponible por ahora.");
+    const { order, email } = await this.prisma.$transaction(async (tx) => {
+      const user = await lockBillingUser(tx, userId);
+      const found = await tx.paymentOrder.findFirst({ where: { id, userId, ...GATEWAY_ORDER } });
+      if (!found) throw new NotFoundException("Orden no encontrada.");
+      return { order: found, email: user.email };
+    });
+    if (order.status === "APPROVED") return { status: order.status as string };
+    if (order.status !== "PENDING" || order.expiresAt <= new Date()) throw new ConflictException("Esta orden ya no admite pagos. Crea una nueva orden desde Planes.");
+    const amountCents = this.cents(order);
+    const existing = await this.izipay.getOrder(order.number);
+    if (existing?.orderStatus === "PAID") {
+      const result = await this.applyIzipayAnswer(existing, { orderId: id });
+      return { status: result.status };
     }
-    return this.prisma.$transaction(async (tx) => {
-      const user = await lockBillingUser(tx, initial.userId);
-      const order = await tx.paymentOrder.findUniqueOrThrow({ where: { id } });
-      if (order.status === "APPROVED" && order.gatewayChargeId === chargeId) return { status: order.status };
-      if (order.status !== "UNDER_REVIEW") throw new ConflictException("La orden ya no está pendiente de verificación.");
-      await audit(tx, actor, id, "CULQI_CHARGE_RECONCILED", user.id, undefined, { chargeId });
-      const approved = await this.approve(tx, order, user, actor, chargeId);
-      return { status: approved.status };
-    }, { timeout: 30000 });
+    const formToken = await this.izipay.createFormToken({ orderNumber: order.number, amountCents, email, customerReference: userId });
+    await this.prisma.$transaction((tx) => audit(tx, userId, id, "IZIPAY_PAYMENT_STARTED", userId));
+    return { status: "PENDING" as string, formToken, ...this.izipay.publicConfig() };
   }
 
-  async receiveCulqiEvent(eventId: string) {
-    const event = await this.culqi.approvedEvent(eventId);
-    if (!event) return;
-    const pending = await this.prisma.paymentOrder.findFirst({
-      where: { id: event.orderId, methodId: null, currency: "USD", status: "UNDER_REVIEW" }, select: { id: true },
+  /**
+   * Procesa la respuesta que el navegador recibe de Izipay. No se confía en el contenido: se exige la firma criptográfica
+   * y la orden debe pertenecer al usuario autenticado.
+   */
+  async confirmIzipayFromBrowser(id: string, userId: string, signed: { answer: string; hash: string; hashKey: string; algorithm: string }) {
+    if (!this.izipay.verifySignature(signed.answer, signed.hash, signed.hashKey, signed.algorithm)) {
+      this.logger.warn(`Respuesta de Izipay con firma inválida para la orden ${id}.`);
+      throw new BadRequestException("No pudimos verificar la respuesta del pago.");
+    }
+    const owned = await this.prisma.paymentOrder.findFirst({ where: { id, userId, ...GATEWAY_ORDER }, select: { id: true } });
+    if (!owned) throw new NotFoundException("Orden no encontrada.");
+    return this.applyIzipayAnswer(this.parseAnswer(signed.answer), { orderId: id });
+  }
+
+  /** Notificación servidor a servidor (IPN). Devuelve false si la firma no es válida. */
+  async receiveIzipayIpn(signed: { answer: unknown; hash: unknown; hashKey: unknown; algorithm: unknown }) {
+    if (!this.izipay.verifySignature(signed.answer, signed.hash, signed.hashKey, signed.algorithm)) {
+      this.logger.warn("IPN de Izipay rechazado: firma inválida.");
+      return false;
+    }
+    await this.applyIzipayAnswer(this.parseAnswer(signed.answer as string), {});
+    return true;
+  }
+
+  /** Recuperación: consulta a Izipay el estado real de la orden (p. ej. el IPN aún no llegó o el usuario cerró la ventana). */
+  async syncIzipay(id: string, userId: string) {
+    const order = await this.prisma.paymentOrder.findFirst({ where: { id, userId, ...GATEWAY_ORDER } });
+    if (!order) throw new NotFoundException("Orden no encontrada.");
+    if (order.status === "APPROVED") return { status: order.status as string };
+    const answer = await this.izipay.getOrder(order.number);
+    if (!answer) return { status: order.status as string };
+    return this.applyIzipayAnswer(answer, { orderId: id });
+  }
+
+  private parseAnswer(raw: string): IzipayAnswer {
+    try {
+      const parsed = JSON.parse(raw) as IzipayAnswer;
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch { /* se informa abajo */ }
+    throw new BadRequestException("Respuesta de pago no válida.");
+  }
+
+  private cents(order: Pick<PaymentOrder, "amount">) {
+    return order.amount.mul(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
+  }
+
+  /**
+   * Punto único donde una respuesta autenticada de Izipay modifica una orden. Es idempotente: el navegador, el IPN y la
+   * conciliación pueden llegar varias veces y en cualquier orden. La suscripción solo se activa con un pago PAID cuyo
+   * importe, moneda y número de orden coinciden exactamente con la orden.
+   */
+  private async applyIzipayAnswer(answer: IzipayAnswer, scope: { orderId?: string }): Promise<{ status: string; refused?: string }> {
+    const number = answer.orderDetails?.orderId;
+    const order = number ? await this.prisma.paymentOrder.findFirst({ where: { number, ...GATEWAY_ORDER, ...(scope.orderId ? { id: scope.orderId } : {}) } }) : null;
+    if (!order) {
+      // Un IPN de una orden desconocida (otro comercio o pruebas) no debe provocar reintentos infinitos.
+      if (scope.orderId) throw new NotFoundException("Orden no encontrada.");
+      this.logger.warn(`IPN de Izipay para una orden desconocida: ${number ?? "(sin orderId)"}`);
+      return { status: "UNKNOWN" };
+    }
+    const outcome = this.izipay.evaluate(answer, { number: order.number, amountCents: this.cents(order) });
+
+    if (outcome.kind === "PENDING") return { status: order.status };
+    if (outcome.kind === "MISMATCH") {
+      this.logger.error(`Izipay: la respuesta de la orden ${order.number} no coincide. ${outcome.detail}`);
+      await this.prisma.$transaction((tx) => audit(tx, IZIPAY_ACTOR, order.id, "IZIPAY_MISMATCH", order.userId, undefined, undefined, outcome.detail.slice(0, 300)));
+      return { status: order.status };
+    }
+    if (outcome.kind === "REFUSED") return this.recordRefusal(order, outcome.transactionId, outcome.reason);
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const user = await lockBillingUser(tx, order.userId);
+        await tx.$queryRaw`SELECT id FROM payment_orders WHERE id = ${order.id} FOR UPDATE`;
+        const current = await tx.paymentOrder.findUniqueOrThrow({ where: { id: order.id } });
+        if (current.status === "APPROVED") {
+          if (current.gatewayChargeId !== outcome.transactionId) await this.recordDuplicate(tx, current, outcome.transactionId);
+          return { status: current.status as string };
+        }
+        if (current.status === "CANCELLED") {
+          await audit(tx, IZIPAY_ACTOR, current.id, "IZIPAY_PAID_ON_CLOSED_ORDER", user.id, undefined, undefined, `Pago ${outcome.transactionId} recibido en una orden cancelada. Requiere revisión manual o reembolso.`);
+          return { status: current.status as string };
+        }
+        await audit(tx, IZIPAY_ACTOR, current.id, "IZIPAY_PAYMENT_CONFIRMED", user.id, undefined, undefined, outcome.transactionId);
+        const approved = await this.approve(tx, current, user, IZIPAY_ACTOR, outcome.transactionId);
+        return { status: approved.status as string };
+      }, { timeout: 30000 });
+    } catch (error) {
+      // El cobro ya se hizo en Izipay pero la orden no puede activarse (cuenta deshabilitada o suscripción incompatible).
+      // No se reintenta en bucle: queda registrado para que un administrador lo resuelva.
+      // P2002: la transacción ya está asociada a otra orden (no debería ocurrir con identificadores reales de Izipay).
+      const reused = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+      if (reused || error instanceof ConflictException || error instanceof ForbiddenException) {
+        const message = reused ? "La transacción ya está asociada a otra orden." : (error as Error).message;
+        this.logger.error(`Pago confirmado por Izipay en la orden ${order.number} pero no se pudo activar: ${message}`);
+        await this.prisma.$transaction((tx) => audit(tx, IZIPAY_ACTOR, order.id, "IZIPAY_PAID_NEEDS_REVIEW", order.userId, undefined, undefined, `${outcome.transactionId}: ${message}`.slice(0, 300))).catch(() => undefined);
+        return { status: order.status as string };
+      }
+      throw error;
+    }
+  }
+
+  /** Registra un intento rechazado una sola vez (el IPN y el navegador pueden informar el mismo rechazo). La orden sigue PENDING para reintentar. */
+  private async recordRefusal(order: PaymentOrder, transactionId: string, reason: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const seen = await tx.billingAudit.findFirst({ where: { resourceId: order.id, action: "PAYMENT_REJECTED", reason: { contains: transactionId } }, select: { id: true } });
+      if (!seen) await audit(tx, IZIPAY_ACTOR, order.id, "PAYMENT_REJECTED", order.userId, undefined, undefined, `${reason} [${transactionId}]`);
     });
-    if (pending) await this.reconcileCulqi(pending.id, event.chargeId, "CULQI_TEST");
+    return { status: order.status as string, refused: reason };
+  }
+
+  private async recordDuplicate(tx: Prisma.TransactionClient, order: PaymentOrder, transactionId: string) {
+    const seen = await tx.billingAudit.findFirst({ where: { resourceId: order.id, action: "IZIPAY_DUPLICATE_PAYMENT", reason: { contains: transactionId } }, select: { id: true } });
+    if (seen) return;
+    this.logger.error(`Pago duplicado en la orden ${order.number}: transacción ${transactionId}. Requiere reembolso.`);
+    await audit(tx, IZIPAY_ACTOR, order.id, "IZIPAY_DUPLICATE_PAYMENT", order.userId, undefined, undefined, `Segundo pago ${transactionId} en una orden ya aprobada. Requiere reembolso.`);
   }
 
   private async approve(tx: Prisma.TransactionClient, order: PaymentOrder, user: Pick<User, "id" | "email">, actor: string, chargeId?: string) {
@@ -198,7 +275,7 @@ export class BillingOrdersService {
     await tx.subscription.updateMany({ where: { userId: user.id, status: "ACTIVE", expiresAt: { lte: new Date() } }, data: { status: "EXPIRED" } });
     const period = subscriptionPeriod(new Date(), replacingFreeAccess ? undefined : existing?.expiresAt, snapshot.durationDays > 0 ? snapshot.durationDays : 30);
     const subscription = await tx.subscription.create({ data: {
-      userId: user.id, planId: order.planId, orderId: id, source: chargeId ? "CULQI_TEST" : "MANUAL", ...period,
+      userId: user.id, planId: order.planId, orderId: id, source: chargeId ? "IZIPAY" : "MANUAL", ...period,
       planName: snapshot.name, maxProperties: snapshot.maxProperties, maxPhotos: snapshot.maxPhotos,
       featuredLimit: snapshot.featuredLimit, planSnapshot: json(snapshot),
       maxProjects: snapshot.maxProjects ?? 0,
@@ -240,7 +317,7 @@ export class BillingOrdersService {
       ...(query.from || query.to ? { createdAt: { ...(query.from ? { gte: new Date(`${query.from}T00:00:00Z`) } : {}), ...(query.to ? { lte: new Date(`${query.to}T23:59:59.999Z`) } : {}) } } : {}),
     };
     const statuses = await this.prisma.paymentOrder.groupBy({ by: ["status"], where, _count: { _all: true } });
-    const income = await this.prisma.paymentOrder.groupBy({ by: ["currency"], where: { ...where, status: "APPROVED", NOT: { methodId: null } }, _sum: { amount: true, amountBOB: true } });
+    const income = await this.prisma.paymentOrder.groupBy({ by: ["currency"], where: { ...where, status: "APPROVED", OR: [{ methodId: { not: null } }, { methodSnapshot: { path: ["live"], equals: true } }] }, _sum: { amount: true, amountBOB: true } });
     return { statuses, income };
   }
 }
