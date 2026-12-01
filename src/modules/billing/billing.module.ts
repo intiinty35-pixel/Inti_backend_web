@@ -1,6 +1,7 @@
 import { Global, Module } from "@nestjs/common";
 import { AuthModule } from "../auth/auth.module";
 import { BillingCatalogService } from "./billing-catalog.service";
+import { BillingDiscountsService } from "./billing-discounts.service";
 import { BillingOrdersService } from "./billing-orders.service";
 import { BillingAccountsService } from "./billing-accounts.service";
 import { BillingMaintenanceService } from "./billing-maintenance.service";
@@ -14,7 +15,7 @@ import { BillingAdminController, BillingCatalogController, BillingController, Bi
 @Module({
   imports: [AuthModule],
   controllers: [BillingCatalogController, BillingController, BillingAdminController, IzipayIpnController],
-  providers: [BillingCatalogService, BillingOrdersService, BillingAccountsService, BillingMaintenanceService, PaymentReceiptsService, SubscriptionPolicyService, ManualPaymentProviders, IzipayPaymentProvider, BillingRateGuard],
+  providers: [BillingCatalogService, BillingOrdersService, BillingDiscountsService, BillingAccountsService, BillingMaintenanceService, PaymentReceiptsService, SubscriptionPolicyService, ManualPaymentProviders, IzipayPaymentProvider, BillingRateGuard],
   exports: [SubscriptionPolicyService, BillingAccountsService],
 })
 export class BillingModule {}

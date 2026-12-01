@@ -633,3 +633,23 @@ model ComplaintAttachment {
   @@index([complaintId, createdAt])
   @@map("complaint_attachments")
 }
+
+/// Descuento porcentual sobre el precio de un plan. userId nulo = descuento general; planId nulo = todos los planes.
+model Discount {
+  id        String   @id @default(cuid())
+  name      String
+  percent   Int
+  userId    String?
+  planId    String?
+  startsAt  DateTime
+  endsAt    DateTime
+  isActive  Boolean  @default(true)
+  note      String   @default("")
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, startsAt, endsAt])
+  @@index([userId])
+  @@map("discounts")
+}

@@ -3,7 +3,8 @@ import { PaymentOrderStatus, Prisma, type PaymentOrder, type User } from "@prism
 import { randomUUID } from "node:crypto";
 import { PrismaService } from "../../infrastructure/persistence/prisma.service";
 import { BillingQueryDto, CreateOrderDto, ReviewPaymentDto } from "./billing.dto";
-import { DEFAULT_BOB_PER_USD, paymentAmounts, planPrices, PlanSnapshot, subscriptionPeriod } from "./billing.rules";
+import { DEFAULT_BOB_PER_USD, discountedPrice, MIN_DISCOUNTED_USD, paymentAmounts, planPrices, PlanSnapshot, subscriptionPeriod } from "./billing.rules";
+import { BillingDiscountsService } from "./billing-discounts.service";
 import { audit, json, lockBillingUser, movePublications, queueEmail } from "./billing.store";
 import { ManualPaymentProviders } from "./manual-payment.provider";
 import { IzipayPaymentProvider, type IzipayAnswer } from "./izipay-payment.provider";
@@ -22,7 +23,7 @@ const orderInclude = {
 export class BillingOrdersService {
   private readonly logger = new Logger(BillingOrdersService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly providers: ManualPaymentProviders, private readonly izipay: IzipayPaymentProvider) {}
+  constructor(private readonly prisma: PrismaService, private readonly providers: ManualPaymentProviders, private readonly izipay: IzipayPaymentProvider, private readonly discounts: BillingDiscountsService) {}
 
   async create(userId: string, input: CreateOrderDto) {
     return this.prisma.$transaction(async (tx) => {
@@ -42,6 +43,13 @@ export class BillingOrdersService {
       const prices = planPrices(plan.priceAmount, plan.priceCurrency, rate);
       const amounts = paymentAmounts(prices.priceBOB!, rate, input.currency);
       if (plan.priceCurrency === "USD") { amounts.amountUSD = plan.priceAmount; amounts.amount = input.currency === "USD" ? plan.priceAmount : amounts.amountBOB; }
+      // Descuento: se calcula una sola vez, aquí, y queda fijado en la orden. Izipay cobra y valida exactamente este importe.
+      const discount = await this.discounts.best(tx, userId, plan.id);
+      if (discount) {
+        const net = discountedPrice(plan.priceAmount, discount.percent);
+        if (net.lt(MIN_DISCOUNTED_USD)) throw new BadRequestException("El descuento deja el importe por debajo del mínimo que se puede cobrar.");
+        amounts.amountUSD = net; amounts.amount = net; amounts.amountBOB = net.mul(rate).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      }
       if (amounts.amount.lte(0) || amounts.amount.gt(99999)) throw new BadRequestException("El importe del plan está fuera del rango de cobro admitido.");
       const snapshot: PlanSnapshot = { id: plan.id, name: plan.name, description: plan.description, priceBOB: prices.priceBOB!.toFixed(2), priceAmount: plan.priceAmount.toFixed(2), priceCurrency: plan.priceCurrency, durationDays: plan.durationDays, maxProperties: plan.maxProperties, maxProjects: plan.maxProjects, maxPhotos: plan.maxPhotos, featuredLimit: plan.featuredLimit, benefits: plan.benefits };
       const order = await tx.paymentOrder.create({ data: {
@@ -49,7 +57,7 @@ export class BillingOrdersService {
         userId, planId: plan.id, methodId: null, currency: "USD",
         ...amounts,
         // `live` distingue los cobros reales (producción) de los de prueba: solo los reales cuentan como ingresos en el panel.
-        planSnapshot: json(snapshot), methodSnapshot: json({ name: "Tarjeta (Izipay)", type: "IZIPAY", chargeCurrency: "USD", live: this.izipay.mode === "PRODUCTION" }),
+        planSnapshot: json(snapshot), methodSnapshot: json({ name: "Tarjeta (Izipay)", type: "IZIPAY", chargeCurrency: "USD", live: this.izipay.mode === "PRODUCTION", ...(discount ? { discount: { id: discount.id, name: discount.name, percent: discount.percent, originalAmount: plan.priceAmount.toFixed(2) } } : {}) }),
         expiresAt: new Date(Date.now() + settings.orderExpiryHours * 3600000),
       } });
       await audit(tx, userId, order.id, "ORDER_CREATED", userId, undefined, order);

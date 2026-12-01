@@ -10,6 +10,24 @@ export class IzipayAnswerDto {
   @IsIn(["sha256_hmac"]) algorithm!: string;
 }
 
+export class DiscountDto {
+  @IsString() @MinLength(2) @MaxLength(80) name!: string;
+  @IsInt() @Min(1) @Max(90) percent!: number;
+  /** ALL: descuento general. USER: solo para la persona indicada en userId. */
+  @IsIn(["ALL", "USER"]) scope!: "ALL" | "USER";
+  @IsOptional() @IsString() @MaxLength(100) userId?: string;
+  /** Vacío o ausente: aplica a todos los planes. */
+  @IsOptional() @IsString() @MaxLength(100) planId?: string;
+  @IsOptional() @IsDateString() startsAt?: string;
+  @IsInt() @Min(1) @Max(366) duration!: number;
+  @IsIn(["DAYS", "WEEKS"]) unit!: "DAYS" | "WEEKS";
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+
+export class DiscountActiveDto {
+  @IsBoolean() isActive!: boolean;
+}
+
 export class PlanDto {
   @IsString() @MinLength(2) @MaxLength(80) name!: string;
   @IsString() @MaxLength(1000) description!: string;

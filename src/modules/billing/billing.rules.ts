@@ -35,3 +35,21 @@ export function subscriptionPeriod(now: Date, previousExpiry?: Date, days = 30) 
   const startsAt = previousExpiry && previousExpiry > now ? previousExpiry : now;
   return { startsAt, expiresAt: new Date(startsAt.getTime() + days * DAY_MS), status: startsAt > now ? "PENDING" as const : "ACTIVE" as const };
 }
+
+/** Importe mínimo que se puede cobrar en USD después de aplicar un descuento. */
+export const MIN_DISCOUNTED_USD = new Prisma.Decimal("0.5");
+
+/** Precio con el porcentaje de descuento aplicado, redondeado a centavos. */
+export function discountedPrice(price: Prisma.Decimal, percent: number) {
+  return price.mul(100 - percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+}
+
+/** De varios descuentos vigentes se aplica solo el mayor: nunca se acumulan. */
+export function pickDiscount<T extends { percent: number; userId?: string | null }>(candidates: T[]): T | null {
+  // A igual porcentaje se prefiere el personal, porque es el que el administrador fijó para esa persona.
+  return [...candidates].sort((a, b) => b.percent - a.percent || Number(!!b.userId) - Number(!!a.userId))[0] ?? null;
+}
+
+export function discountWindow(startsAt: Date, duration: number, unit: "DAYS" | "WEEKS") {
+  return { startsAt, endsAt: new Date(startsAt.getTime() + duration * (unit === "WEEKS" ? 7 : 1) * DAY_MS) };
+}

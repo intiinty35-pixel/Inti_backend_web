@@ -6,11 +6,12 @@ import { PrismaService } from "../../infrastructure/persistence/prisma.service";
 import { AdminGuard } from "../auth/admin.guard";
 import { SessionGuard, type AuthenticatedRequest } from "../auth/session.guard";
 import { BillingCatalogService } from "./billing-catalog.service";
+import { BillingDiscountsService } from "./billing-discounts.service";
 import { BillingOrdersService } from "./billing-orders.service";
 import { PaymentReceiptsService, ReceiptUpload } from "./payment-receipts.service";
 import { SubscriptionPolicyService } from "./subscription-policy.service";
 import { BillingAccountsService } from "./billing-accounts.service";
-import { AccountStateDto, BillingQueryDto, BillingSettingsDto, CreateOrderDto, IzipayAnswerDto, PaymentMethodDto, PlanDto, PlanVisibilityDto, PublicationDecisionDto, PublicationDto, ReviewPaymentDto } from "./billing.dto";
+import { AccountStateDto, BillingQueryDto, BillingSettingsDto, CreateOrderDto, DiscountActiveDto, DiscountDto, IzipayAnswerDto, PaymentMethodDto, PlanDto, PlanVisibilityDto, PublicationDecisionDto, PublicationDto, ReviewPaymentDto } from "./billing.dto";
 
 @Injectable()
 export class BillingRateGuard implements CanActivate {
@@ -47,10 +48,13 @@ export class IzipayIpnController {
 @Controller("billing")
 @UseGuards(SessionGuard, BillingRateGuard)
 export class BillingController {
-  constructor(private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly subscriptions: SubscriptionPolicyService) {}
+  constructor(private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly subscriptions: SubscriptionPolicyService, private readonly discounts: BillingDiscountsService) {}
   @Get("izipay/config")
   @Header("Cache-Control", "private, no-store")
   izipayConfig() { const { available, mode } = this.orders.izipayConfig() as { available: boolean; mode?: string }; return { available, mode: mode ?? null }; }
+  @Get("discounts/mine")
+  @Header("Cache-Control", "private, no-store")
+  myDiscounts(@Req() req: AuthenticatedRequest) { return this.discounts.mine(req.auth.id); }
   @Get("account") account(@Req() req: AuthenticatedRequest) { return this.subscriptions.account(req.auth.id); }
   @Get("orders") list(@Query() query: BillingQueryDto, @Req() req: AuthenticatedRequest) { return this.orders.list(query, req.auth.id); }
   @Get("orders/:id") detail(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.orders.detail(id, req.auth.id); }
@@ -85,7 +89,7 @@ export class BillingController {
 @Controller("billing/admin")
 @UseGuards(SessionGuard, AdminGuard, BillingRateGuard)
 export class BillingAdminController {
-  constructor(private readonly catalog: BillingCatalogService, private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly accounts: BillingAccountsService, private readonly policy: SubscriptionPolicyService, private readonly prisma: PrismaService) {}
+  constructor(private readonly catalog: BillingCatalogService, private readonly orders: BillingOrdersService, private readonly receipts: PaymentReceiptsService, private readonly accounts: BillingAccountsService, private readonly policy: SubscriptionPolicyService, private readonly prisma: PrismaService, private readonly discounts: BillingDiscountsService) {}
   @Get("catalog") configuration() { return this.catalog.catalog(true); }
   @Put("plans/:id") plan(@Param("id") id: string, @Body() input: PlanDto, @Req() req: AuthenticatedRequest) { return this.catalog.updatePlan(id, input, req.auth.id); }
   @Patch("plans/:id/visibility") visibility(@Param("id") id: string, @Body() input: PlanVisibilityDto, @Req() req: AuthenticatedRequest) { return this.catalog.visibility(id, req.auth.id, input.isActive); }
@@ -104,6 +108,11 @@ export class BillingAdminController {
   @Get("orders/:id") detail(@Param("id") id: string) { return this.orders.detail(id); }
   @Patch("orders/:id/review") review(@Param("id") id: string, @Body() input: ReviewPaymentDto, @Req() req: AuthenticatedRequest) { return this.orders.review(id, req.auth.id, input); }
   @Patch("payment-approvals/:id/decision") decidePayment(@Param("id") id: string, @Body() input: ReviewPaymentDto, @Req() req: AuthenticatedRequest) { return this.orders.review(id, req.auth.id, input); }
+  @Get("discounts") listDiscounts() { return this.discounts.list(); }
+  @Get("discounts/users") discountUsers(@Query("q") q?: string) { return this.discounts.candidates(typeof q === "string" ? q : ""); }
+  @Post("discounts") createDiscount(@Body() input: DiscountDto, @Req() req: AuthenticatedRequest) { return this.discounts.create(input, req.auth.id); }
+  @Patch("discounts/:id/active") discountActive(@Param("id") id: string, @Body() input: DiscountActiveDto, @Req() req: AuthenticatedRequest) { return this.discounts.setActive(id, input.isActive, req.auth.id); }
+  @Delete("discounts/:id") deleteDiscount(@Param("id") id: string, @Req() req: AuthenticatedRequest) { return this.discounts.remove(id, req.auth.id); }
   @Get("dashboard") dashboard(@Query() query: BillingQueryDto) { return this.orders.dashboard(query); }
   @Get("receipts/:id")
   @Header("Cache-Control", "private, no-store")
